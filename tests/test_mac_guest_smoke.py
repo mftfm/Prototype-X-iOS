@@ -160,7 +160,9 @@ class MacGuestSmokeTests(unittest.TestCase):
             self.assertTrue(report["timed_out"])
             self.assertEqual(json.loads(Path(str(prefix) + ".json").read_text())["reason"], "process_timeout")
 
-    def test_other_platform_is_skipped_and_cannot_execute_or_claim_verification(self):
+    @patch("mac_guest_smoke.platform.machine", return_value="AMD64")
+    @patch("mac_guest_smoke.platform.system", return_value="Windows")
+    def test_other_platform_is_skipped_and_cannot_execute_or_claim_verification(self, system, machine):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory) / "report"
             with patch("mac_guest_smoke.sys.platform", "win32"), patch("mac_guest_smoke.subprocess.run") as command:

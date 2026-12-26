@@ -79,7 +79,7 @@ def inspect_native_app(app, expected, nm_output, load_commands):
     app = Path(app)
     info = plistlib.loads((app / "Info.plist").read_bytes())
     if (info.get("CFBundleExecutable") != "Prototype" or
-            info.get("CFBundleIdentifier") != "io.github.hyc1743.prototype" or
+            info.get("CFBundleIdentifier") != "io.github.mftfm.prototypex" or
             info.get("MinimumOSVersion") != "26.0"):
         raise ValueError("Native iOS bundle identity or deployment target differs")
     image = (app / "Prototype").read_bytes()
@@ -96,6 +96,8 @@ def inspect_native_app(app, expected, nm_output, load_commands):
     dependencies = [line.strip().split(" (", 1)[0] for line in load_commands.splitlines()[1:] if line.strip()]
     if any(not name.startswith(("/System/Library/", "/usr/lib/")) for name in dependencies):
         raise ValueError("Native executable references an unbundled non-system dynamic library")
+    if (app / "dm/chinese").exists():
+        raise ValueError("Unexpected Chinese overlay in the English build")
     for name in ("PrototypeData.manifest.json", "prototype.toml"):
         source = ROOT / ("ios/resources/" + name if name.endswith("json") else "ios/config/" + name)
         if (app / "dm" / name).read_bytes() != source.read_bytes():
@@ -149,7 +151,8 @@ def build(args):
         raise ValueError("Pinned nxnative controller license differs")
     controls_report["license_sha256"] = controls_license_sha
     (logs / "controls.json").write_text(json.dumps(controls_report, indent=2) + "\n", encoding="utf8")
-    extra = ";".join([str(ROOT / p) for p in ["ios/import/PrototypeImportViewController.m", "ios/import/PrototypeResourceInstaller.m"]]
+    extra = ";".join([str(ROOT / p) for p in ["ios/import/PrototypeImportViewController.m", "ios/import/PrototypeResourceInstaller.m",
+                                              "ios/source-port/PrototypeCollisionFix.cpp", "ios/source-port/PrototypeVulkanLifecycle.cpp"]]
                      + [str(controls / p) for p in ["DmGamepad.m", "PrototypeNativePad.m"]])
     command = ["cmake", "-S", stage, "-B", build_dir, "-G", "Ninja",
                "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_SYSTEM_NAME=iOS", "-DCMAKE_OSX_SYSROOT=iphoneos",
@@ -207,6 +210,8 @@ def build(args):
               "apple_audio_producer_stream": True,
               "apple_post_vertex_native_math_default": True,
               "apple_post_vertex_shader": "8CF6223D9D62D0AD",
+              "native_textures_sha256": sha256(stage / "prototype/src/native/native_textures.cpp"),
+              "bc_decoder_sha256": sha256(stage / "prototype/src/native/PrototypeBC.h"),
               "native_renderer_sha256": sha256(stage / "prototype/src/native/native_renderer.cpp"),
               "ipa_sha256": sha256(ipa), "ipa_bytes": ipa.stat().st_size, **native}
     (output / "build-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")

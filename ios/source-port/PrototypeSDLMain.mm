@@ -12,6 +12,9 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import "PrototypeImportViewController.h"
 
+#import "PrototypeVulkanLifecycle.h"
+#include <mach/mach.h>
+
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -60,6 +63,58 @@ static void InstallAudioTiming(void) {
     }
 }
 
+static void InstallVulkanLifecycle(void) {
+    static id willResignActive;
+    static id didBecomeActive;
+    if (willResignActive) return;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    willResignActive = [center addObserverForName:UIApplicationWillResignActiveNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *) {
+            prototype_vulkan_suspend(1);
+        }];
+    didBecomeActive = [center addObserverForName:UIApplicationDidBecomeActiveNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *) {
+            prototype_vulkan_suspend(0);
+        }];
+}
+
+static void LogTaskMemory(void) {
+    task_vm_info_data_t info = {};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    kern_return_t result = task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count);
+    if (result == KERN_SUCCESS) {
+        constexpr double megabyte = 1024.0 * 1024.0;
+        fprintf(stderr, "[prototype-memory] footprint_mb=%.1f resident_mb=%.1f\n",
+                info.phys_footprint / megabyte, info.resident_size / megabyte);
+    } else {
+        fprintf(stderr, "[prototype-memory] task_info failed=%d\n", result);
+    }
+}
+
+static void InstallMemoryDiagnostics(void) {
+    static dispatch_source_t timer;
+    static id warningObserver;
+    if (!warningObserver) {
+        warningObserver = [NSNotificationCenter.defaultCenter
+            addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil
+            queue:nil usingBlock:^(NSNotification *) {
+                fprintf(stderr, "[prototype-memory] iOS memory warning\n");
+            }];
+    }
+    if (timer) return;
+    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                   dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    if (!timer) {
+        fprintf(stderr, "[prototype-memory] unable to create sampler\n");
+        return;
+    }
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 5LL * NSEC_PER_SEC),
+                              10LL * NSEC_PER_SEC, NSEC_PER_SEC);
+    dispatch_source_set_event_handler(timer, ^{ LogTaskMemory(); });
+    dispatch_resume(timer);
+    LogTaskMemory();
+}
+
 @interface PrototypeSDLStartupError : UIViewController
 @property(nonatomic, copy) NSString *message;
 @property(nonatomic, copy) void (^retry)(void);
@@ -86,15 +141,15 @@ static void AddCredits(UIViewController *controller) {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     UILabel *title = [UILabel new];
-    title.text = @"Prototype 启动未完成";
+    title.text = @"Could not launch the game";
     title.font = [UIFont boldSystemFontOfSize:25];
     title.textAlignment = NSTextAlignmentCenter;
     UILabel *message = [UILabel new];
-    message.text = [self.message stringByAppendingString:@"\n\n可在“文件 → 我的 iPhone → Prototype”查看 log.txt 和 engine.log，修正后重试。"];
+    message.text = [self.message stringByAppendingString:@"\n\nCheck log.txt and engine.log in the app’s folder in Files, then try again."];
     message.numberOfLines = 0;
     message.textAlignment = NSTextAlignmentCenter;
     UIButton *retry = [UIButton buttonWithType:UIButtonTypeSystem];
-    [retry setTitle:@"重新检查 / 重试启动" forState:UIControlStateNormal];
+    [retry setTitle:@"Try Again" forState:UIControlStateNormal];
     [retry addTarget:self action:@selector(retryStartup) forControlEvents:UIControlEventTouchUpInside];
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, message, retry]];
     stack.axis = UILayoutConstraintAxisVertical;
@@ -156,7 +211,7 @@ static bool WaitForRetry(NSString *message, SDL_Window *sdlWindow = nullptr) {
     UIViewController *previous = window.rootViewController;
     __block BOOL retry = NO;
     PrototypeSDLStartupError *controller = [PrototypeSDLStartupError new];
-    controller.message = message ?: @"未知启动错误";
+    controller.message = message ?: @"An unknown error interrupted startup.";
     controller.retry = ^{ retry = YES; };
     window.rootViewController = controller;
     [window makeKeyAndVisible];
@@ -178,7 +233,7 @@ static NSError *StartupError(NSString *message) {
 static bool PrepareDocuments(NSURL **documents, NSError **error) {
     NSFileManager *files = NSFileManager.defaultManager;
     NSURL *root = [files URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
-    if (!root) { *error = StartupError(@"无法找到应用文档目录。"); return false; }
+    if (!root) { *error = StartupError(@"Could not find the app’s Documents folder."); return false; }
     if (![files createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:error]) return false;
     for (NSString *name in @[@"game", @"saves", @"cache", @"ResourcePacks"])
         if (![files createDirectoryAtURL:[root URLByAppendingPathComponent:name isDirectory:YES]
@@ -199,7 +254,7 @@ static bool PrepareDocuments(NSURL **documents, NSError **error) {
         if (fd < 0 || dup2(fd, STDERR_FILENO) < 0 || dup2(fd, STDOUT_FILENO) < 0) {
             int saved = errno;
             if (fd >= 0 && fd != STDERR_FILENO && fd != STDOUT_FILENO) close(fd);
-            *error = StartupError([NSString stringWithFormat:@"无法创建启动日志：%s", strerror(saved)]);
+            *error = StartupError([NSString stringWithFormat:@"Could not create the startup log (%s)", strerror(saved)]);
             return false;
         }
         if (fd != STDERR_FILENO && fd != STDOUT_FILENO) close(fd);
@@ -212,7 +267,7 @@ static bool PrepareDocuments(NSURL **documents, NSError **error) {
     NSURL *config = [root URLByAppendingPathComponent:@"prototype.toml"];
     BOOL directory = NO;
     if ([files fileExistsAtPath:config.path isDirectory:&directory]) {
-        if (directory) { *error = StartupError(@"prototype.toml 必须是配置文件，不能是文件夹。"); return false; }
+        if (directory) { *error = StartupError(@"Replace the prototype.toml folder with a configuration file."); return false; }
     } else {
         NSURL *bundled = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"dm/prototype.toml"];
         if (![files copyItemAtURL:bundled toURL:config error:error]) return false;
@@ -302,7 +357,7 @@ static bool PrepareDocuments(NSURL **documents, NSError **error) {
         setenv("PROTOTYPE_GAME_ROOT", game.fileSystemRepresentation, 1) ||
         setenv("PROTOTYPE_SAVE_ROOT", saves.fileSystemRepresentation, 1) ||
         setenv("PROTOTYPE_CONFIG_PATH", config.fileSystemRepresentation, 1) || chdir(root.fileSystemRepresentation)) {
-        *error = StartupError([NSString stringWithFormat:@"无法配置游戏目录：%s", strerror(errno)]);
+        *error = StartupError([NSString stringWithFormat:@"Could not set up the game folder (%s)", strerror(errno)]);
         return false;
     }
     *documents = root;
@@ -350,22 +405,24 @@ static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
                 continue;
             }
             InstallAudioTiming();
+            InstallVulkanLifecycle();
+            InstallMemoryDiagnostics();
             SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "uikit", SDL_HINT_OVERRIDE);
-            SDL_SetHint(SDL_HINT_APP_NAME, "Prototype");
+            SDL_SetHint(SDL_HINT_APP_NAME, "Prototype X");
             // GameController input is merged with touch by the virtual pad.
             // Keep one logical player instead of also opening each pad in SDL.
             SDL_SetHint(SDL_HINT_JOYSTICK_MFI, "0");
             SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
             if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
-                NSString *message = [NSString stringWithFormat:@"SDL 初始化失败：%s", SDL_GetError()];
+                NSString *message = [NSString stringWithFormat:@"Could not start SDL (%s)", SDL_GetError()];
                 SDL_Quit();
                 if (!WaitForRetry(message)) return EXIT_SUCCESS;
                 continue;
             }
-            SDL_Window *window = SDL_CreateWindow("Prototype resources", 1280, 720,
+            SDL_Window *window = SDL_CreateWindow("Prototype X resources", 1280, 720,
                 SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if (!window || !NativeWindow(window)) {
-                NSString *message = [NSString stringWithFormat:@"无法创建 iOS 游戏窗口：%s", SDL_GetError()];
+                NSString *message = [NSString stringWithFormat:@"Could not create the game window (%s)", SDL_GetError()];
                 bool retry = WaitForRetry(message, window);
                 if (window) SDL_DestroyWindow(window);
                 SDL_Quit();
@@ -396,15 +453,15 @@ static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
             try {
                 result = prototype_game_main(static_cast<int>(arguments.size()), pointers.data());
             } catch (const std::exception &exception) {
-                failure = [NSString stringWithFormat:@"游戏启动异常：%s", exception.what()];
+                failure = [NSString stringWithFormat:@"The game stopped during startup (%s)", exception.what()];
             } catch (...) {
-                failure = @"游戏启动遇到未知异常。";
+                failure = @"An unexpected error interrupted startup.";
             }
             UIApplication.sharedApplication.idleTimerDisabled = NO;
             if (watching) SDL_RemoveEventWatch(GameWindowShown, nullptr);
             fprintf(stderr, "[prototype-source] SDK entry returned %d\n", result);
             if (!failure && result == EXIT_SUCCESS) { SDL_Quit(); return result; }
-            if (!failure) failure = [NSString stringWithFormat:@"游戏启动未完成（返回码 %d）。", result];
+            if (!failure) failure = [NSString stringWithFormat:@"The game exited with code %d.", result];
             bool retry = WaitForRetry(failure);
             SDL_Quit();
             if (!retry) return result;

@@ -36,6 +36,7 @@ PATCHED_SDK_INPUTS = {
     "CMakeLists.txt": "c6bef64cd480a56f3c090663b9e8a57698ea69ac62cf84e0a95b48d981e24557",
     "src/system/CMakeLists.txt": "132476ae77986b2c08dab266db787dc00588820ba3f339d82feadec96d6106ee",
     "src/graphics/CMakeLists.txt": "5b4d9b4dfbf79185f9a7057866e17c3f569fe515f09e19b1bd98b61fdc0dd24a",
+    "src/ui/vulkan/vulkan_device.cpp": "1ca6b8741631cb3d6fbc8b6ff9395cf5d0e372c1885ce34d9728fc7b419c5f59",
     "thirdparty/CMakeLists.txt": "0c36fce05247ebb39bce69a1c2f2e85cd2056ab80c9dd7573f79de37eecc5b0e",
     "src/system/gpu_plugin_loader.cpp": "a1cb457329921ac316c18ec0ea8943284b23ae3e267e061aefd021cc54be5ee9",
     "src/ui/vulkan/vulkan_instance.cpp": "c1d79ade03e1925f96e47f0eddeafa9919d22708c44ce84bf5cfb6935fc8c4e7",
@@ -441,6 +442,23 @@ def apple_input_source(text):
   if (GetControllerIndexFromInstanceID(event.gdevice.which)) return;''')
 
 
+def vulkan_device_lifecycle(text):
+    text = replace_once(
+        text,
+        "namespace rex {\nnamespace ui {\nnamespace vulkan {",
+        "namespace rex {\nnamespace ui {\nnamespace vulkan {\n\nvoid prototype_vulkan_remove_lifecycle_gate(VkDevice);\nvoid prototype_vulkan_install_lifecycle_gate(VulkanDevice::Functions*, VkDevice, PFN_vkGetDeviceProcAddr);")
+    text = replace_once(text, "  device_create_info.pEnabledFeatures = &enabled_features;",
+        "  enabled_features.textureCompressionBC = supported_features.textureCompressionBC;\n"
+        "  device_create_info.pEnabledFeatures = &enabled_features;")
+    destroy = "    vulkan_instance_->functions().vkDestroyDevice(device_, nullptr);"
+    text = replace_once(text, destroy, "    prototype_vulkan_remove_lifecycle_gate(device_);\n" + destroy)
+    return replace_once(
+        text,
+        "  // Get the queues.\n",
+        "  prototype_vulkan_install_lifecycle_gate(&dfn, device->device_,\n"
+        "      device->vulkan_instance()->functions().vkGetDeviceProcAddr);\n\n  // Get the queues.\n")
+
+
 def overlay_sdk(sdk, diff_root):
     """Apply exact reviewed source edits and keep every before/after hash/diff."""
     records = []
@@ -502,6 +520,7 @@ endif()
                             "#if !REX_PLATFORM_SWITCH && !defined(REXGLUE_STATIC_RUNTIME)\n#define XE_VULKAN_LOAD_LOADER_FUNCTION")
 
     write("src/ui/vulkan/vulkan_instance.cpp", vulkan)
+    write("src/ui/vulkan/vulkan_device.cpp", vulkan_device_lifecycle)
     # Runtime SPIRV validation is optional in this SDK already. Preserve the
     # explicit false result for a static build rather than searching host SDKs
     # or pretending validation ran. Shader compilation itself remains original.
@@ -648,6 +667,8 @@ def prepare(args):
                          "frontbuffer & 0x1FFFFFFF,uint32_t(fetch.base_address)<<12,address,width,height,")
     # The pinned SDK already implements point/rectangle VS expansion. Connect
     # its actual index-loading contract instead of inserting tessellation.
+    from apple_textures import stage_textures
+    overlays.append(stage_textures(prototype, diffs))
     from apple_native_fixes import renderer_source
     after = renderer_source(after)
     shutil.copyfile(ROOT / "ios/source-port/PrototypePrimitiveIndices.h",

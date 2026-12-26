@@ -104,6 +104,9 @@ int main(int argc, char **argv) {
 
         NSURL *missing = Docs(@"missing-part"); CopyParts(missing, NO, (NSInteger)[manifest[@"parts"] count] - 1);
         error = nil; Require(!Install(missing, nil, &error) && error.code == 2, @"missing part rejected");
+        Require([error.localizedDescription containsString:@"missing parts"] &&
+                [error.localizedDescription containsString:[manifest[@"parts"] lastObject][@"name"]],
+                @"missing part message identifies the file to copy");
         Require(![fm fileExistsAtPath:Child(missing, @"game/default.xex").path], @"missing parts do not install final files");
         Pass("missing_part_is_retryable");
 
@@ -113,6 +116,8 @@ int main(int argc, char **argv) {
         ((uint8_t *)partData.mutableBytes)[0] ^= 1;
         Require([partData writeToURL:Child(corrupt, firstPart) atomically:NO], @"corrupt part");
         error = nil; Require(!Install(corrupt, nil, &error) && error.code == 3, @"part SHA rejected");
+        Require([error.localizedDescription containsString:@"Copy this part again"] &&
+                [error.localizedDescription containsString:firstPart], @"corrupt part message identifies the file to replace");
         Require(![fm fileExistsAtPath:Child(corrupt, @"game/default.xex").path], @"bad part never publishes file");
         Pass("part_sha256_failure");
 

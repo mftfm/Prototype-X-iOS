@@ -3,12 +3,21 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class ConfigDefaultsTests(unittest.TestCase):
+    def test_english_uses_original_game_data(self):
+        config = tomllib.loads((ROOT / "ios/config/prototype.toml").read_text(encoding="utf8"))
+        self.assertEqual(config["user_language"], 1)
+        launch = (ROOT / "ios/source-port/PrototypeSDLMain.mm").read_text(encoding="utf8")
+        self.assertNotIn("game-zh", launch)
+        importer = (ROOT / "ios/import/PrototypeImportViewController.m").read_text(encoding="utf8")
+        self.assertNotIn("PrototypeInstallChinese", importer)
+
     def test_upgrade_changes_old_factory_values_and_preserves_comments_and_custom_settings(self):
         compiler = shutil.which('g++') or shutil.which('clang++')
         if not compiler:

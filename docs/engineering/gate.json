@@ -1,0 +1,39 @@
+{
+  "candidate": "Prototype X build 13 source",
+  "acceptance": "English gameplay and verified A15 and native BC rendering",
+  "critical": true,
+  "author": "Codex",
+  "required": [
+    "build",
+    "regression",
+    "review",
+    "device"
+  ],
+  "checks": [
+    {
+      "name": "build",
+      "command": "python tools/build_source_ios.py --generated work/generated --output out/source-ios",
+      "exit": 1,
+      "result": "fail",
+      "evidence": "Windows host lacks Xcode and no authorized translation was supplied"
+    },
+    {
+      "name": "regression",
+      "command": "python -m unittest discover -s tests -v",
+      "exit": 0,
+      "result": "pass",
+      "evidence": "135 passed, 8 skipped, including private fixture and platform constraints"
+    },
+    {
+      "name": "review",
+      "reviewer": "independent_reviewer",
+      "result": "skip",
+      "evidence": "Initial independent review completed. Hardware risks remain open after changes."
+    },
+    {
+      "name": "device",
+      "result": "skip",
+      "evidence": "No signed app or device traces for this revision"
+    }
+  ]
+}

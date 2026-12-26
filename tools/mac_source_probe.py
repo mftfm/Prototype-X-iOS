@@ -129,6 +129,7 @@ def probe(args):
         command = ["cmake", "-S", stage, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
                    "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0",
                    "-DMOLTENVK_ROOT=" + str(mvk),
+                   "-DPROTOTYPE_EXTRA_SOURCES=" + str(ROOT / "ios/source-port/PrototypeVulkanLifecycle.cpp"),
                    "-DPROTOTYPE_APPLE_ENTRY_SOURCE=" + str(ROOT / "ios/source-port/PrototypeMacProbe.cpp")]
         if shutil.which("ccache"):
             command += ["-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"]

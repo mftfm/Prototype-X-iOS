@@ -209,7 +209,7 @@ void prototype_install_touch_controls(SDL_Window *sdlWindow) {
     if (!AttachDevice(windowID)) {
         LOG("virtual gamepad initialization failed: %s", SDL_GetError());
         UILabel *notice = [[UILabel alloc] initWithFrame:CGRectInset(window.bounds, 28, 28)];
-        notice.text = @"手柄初始化失败，请查看 log.txt 后重新启动。";
+        notice.text = @"Could not start the controller. Check log.txt and restart the app.";
         notice.numberOfLines = 0; notice.textColor = UIColor.whiteColor;
         notice.backgroundColor = [UIColor colorWithWhite:0 alpha:0.8];
         notice.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

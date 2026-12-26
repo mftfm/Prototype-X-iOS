@@ -19,7 +19,7 @@ class NativeSourceBuildTests(unittest.TestCase):
         app = root / "Prototype.app"
         app.mkdir()
         (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "Prototype",
-            "CFBundleIdentifier": "io.github.hyc1743.prototype", "MinimumOSVersion": "26.0"}))
+            "CFBundleIdentifier": "io.github.mftfm.prototypex", "MinimumOSVersion": "26.0"}))
         data = executable()
         data[104:120] = name("__text")
         commands_size = struct.unpack_from("<I", data, 20)[0]
@@ -31,6 +31,13 @@ class NativeSourceBuildTests(unittest.TestCase):
         for path in (ROOT / "ios/resources/PrototypeData.manifest.json", ROOT / "ios/config/prototype.toml"):
             (app / "dm" / path.name).write_bytes(path.read_bytes())
         return app
+
+    def test_english_build_rejects_bundled_translation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = self.app(Path(directory))
+            (app / "dm/chinese").mkdir()
+            with self.assertRaisesRegex(ValueError, "Chinese overlay"):
+                inspect_native_app(app, {"sub_82230000"}, "_sub_82230000", "Prototype:")
 
     def test_compiled_app_requires_every_translated_guest_function_and_static_runtime(self):
         with tempfile.TemporaryDirectory() as directory:

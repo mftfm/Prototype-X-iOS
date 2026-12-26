@@ -1,7 +1,6 @@
 # PROTOTYPE / Nintendo Switch - 1.0.0 (free, t.me/fspores)
 # ReXGlue port; SDK masseffect-nx + prototype2-nx patch; native renderer from prototype2-nx (penettrator).
-# Default to English, which is included in the bundled resource set.
-# Chinese requires matching translated game resources, not only a locale ID.
+# Select the English slot. Some archives replace its contents with Portuguese.
 p2_renderer = "native"
 render_target_path_vulkan = "fsi"
 user_language = 1
@@ -35,6 +34,7 @@ p2_native_async_present = false
 p2_native_occlusion_queries = false
 # Apple full-screen vertex arithmetic compatibility.
 proto_apple_relax_post_vertex = true
+proto_apple_draw_batch = 128
 present_effect = "fsr"
 # Prototype 2 specific skips are off: they were matched to its passes, not to Prototype 1's.
 p2_native_skip_depth_prepass = false

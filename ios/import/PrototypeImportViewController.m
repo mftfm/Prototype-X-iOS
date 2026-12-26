@@ -26,16 +26,27 @@ static BOOL ImportWindowActive(UIWindow *window) {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     UILabel *title = [UILabel new];
-    title.text = @"Prototype 资源准备";
+    title.text = @"Import Game Files";
+    title.accessibilityTraits |= UIAccessibilityTraitHeader;
     title.font = [UIFont boldSystemFontOfSize:24];
     title.textAlignment = NSTextAlignmentCenter;
     UILabel *help = [UILabel new];
     NSURL *manifestURL = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"dm/PrototypeData.manifest.json"];
-    NSDictionary *manifest = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:manifestURL] ?: [NSData data]
+    id json = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:manifestURL] ?: [NSData data]
         options:0 error:NULL];
+    NSDictionary *manifest = [json isKindOfClass:NSDictionary.class] ? json : nil;
     NSUInteger partCount = [manifest[@"parts"] isKindOfClass:NSArray.class] ? [manifest[@"parts"] count] : 0;
-    double storageGB = [manifest[@"total_bytes"] doubleValue] / 1000000000.0;
-    help.text = [NSString stringWithFormat:@"将 %lu 个 PrototypeData 分卷复制到“文件 → 我的 iPhone → Prototype”，或其中的 ResourcePacks 文件夹。\n自动校验并解包后进入游戏。请保持应用在前台，并为解包预留至少 %.1f GB 空间。", (unsigned long)partCount, ceil(storageGB * 10.0) / 10.0];
+    double storageGB = [manifest[@"total_bytes"] isKindOfClass:NSNumber.class] ? [manifest[@"total_bytes"] doubleValue] / 1000000000.0 : 0;
+    NSString *device = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"iPad" : @"iPhone";
+    NSString *folder = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: @"Prototype";
+    if (partCount && storageGB > 0) {
+        help.text = [NSString stringWithFormat:
+            @"In Files, copy all %lu PrototypeData parts to On My %@ → %@ or its ResourcePacks folder.\n"
+            @"Keep the app open and leave at least %.1f GB free for unpacking.",
+            (unsigned long)partCount, device, folder, ceil(storageGB * 10.0) / 10.0];
+    } else {
+        help.text = @"The app needs a valid game data manifest. Check your installation.";
+    }
     help.numberOfLines = 0;
     help.font = [UIFont systemFontOfSize:15];
     help.textAlignment = NSTextAlignmentCenter;
@@ -60,8 +71,10 @@ static BOOL ImportWindowActive(UIWindow *window) {
         statusHeight
     ]];
     _progress = [UIProgressView new];
+    _progress.accessibilityLabel = @"Current file progress";
     _retry = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_retry setTitle:@"重新检查 / 继续解包" forState:UIControlStateNormal];
+    [_retry setTitle:@"Check Files and Resume" forState:UIControlStateNormal];
+    [[_retry.heightAnchor constraintGreaterThanOrEqualToConstant:44] setActive:YES];
     [_retry addTarget:self action:@selector(startImport) forControlEvents:UIControlEventTouchUpInside];
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, help, _progress, statusScroll, _retry]];
     stack.axis = UILayoutConstraintAxisVertical;
@@ -95,7 +108,7 @@ static BOOL ImportWindowActive(UIWindow *window) {
     if (_ready()) _ready = nil;
     else {
         _finished = NO;
-        _status.text = @"启动时未找到资源，请检查 game/default.xex 和 game/00art.rcf 后重试。";
+        _status.text = @"Check game/default.xex and game/00art.rcf, then try again.";
     }
 }
 - (void)startImport {
@@ -103,7 +116,8 @@ static BOOL ImportWindowActive(UIWindow *window) {
     if (_running || _finished || !ImportWindowActive(self.view.window)) return;
     _running = YES;
     _retry.enabled = NO;
-    _status.text = @"正在检查资源…";
+    _progress.progress = 0;
+    _status.text = @"Checking game files…";
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
@@ -124,11 +138,11 @@ static BOOL ImportWindowActive(UIWindow *window) {
                 self->_retry.enabled = YES;
                 UIApplication.sharedApplication.idleTimerDisabled = NO;
                 if (ok) {
-                    self->_status.text = @"资源就绪，正在启动…";
+                    self->_status.text = @"Game files ready. Launching…";
                     self->_progress.progress = 1;
                     [self finishIfActive];
                 } else {
-                    self->_status.text = error.localizedDescription ?: @"资源检查失败，请补齐分卷后重试。";
+                    self->_status.text = error.localizedDescription ?: @"Check that all parts finished copying and try again.";
                 }
             });
         }
