@@ -1,4 +1,5 @@
 #include "PrototypeNativePad.h"
+#import "PrototypeLanguage.h"
 #include <SDL3/SDL.h>
 #include <pthread.h>
 #include <string.h>
@@ -209,7 +210,11 @@ void prototype_install_touch_controls(SDL_Window *sdlWindow) {
     if (!AttachDevice(windowID)) {
         LOG("virtual gamepad initialization failed: %s", SDL_GetError());
         UILabel *notice = [[UILabel alloc] initWithFrame:CGRectInset(window.bounds, 28, 28)];
-        notice.text = @"Could not start the controller. Check log.txt and restart the app.";
+        notice.text = PXLocalized(@"Could not start the controller. Check log.txt and restart the app.",
+            @"دستهٔ بازی راه‌اندازی نشد. فایل \u2066log.txt\u2069 را بررسی و برنامه را دوباره اجرا کنید.",
+            @"控制器启动失败。请检查 log.txt 并重新启动应用。");
+        notice.accessibilityLanguage = PXLanguage();
+        notice.textAlignment = NSTextAlignmentCenter;
         notice.numberOfLines = 0; notice.textColor = UIColor.whiteColor;
         notice.backgroundColor = [UIColor colorWithWhite:0 alpha:0.8];
         notice.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

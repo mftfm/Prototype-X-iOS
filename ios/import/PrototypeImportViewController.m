@@ -1,5 +1,6 @@
 #import "PrototypeImportViewController.h"
 #import "PrototypeResourceInstaller.h"
+#import "PrototypeLanguage.h"
 #include <stdio.h>
 #include <math.h>
 
@@ -10,114 +11,202 @@ static BOOL ImportWindowActive(UIWindow *window) {
                  : UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
 }
 
+static UILabel *LauncherLabel(UIFontTextStyle style) {
+    UILabel *label = [UILabel new];
+    label.font = [UIFont preferredFontForTextStyle:style];
+    label.adjustsFontForContentSizeCategory = YES;
+    label.textAlignment = NSTextAlignmentCenter;
+    label.numberOfLines = 0;
+    return label;
+}
+
+// Keep the original credits on both the launcher and the SDL recovery screen.
+NSString *PrototypeLauncherCredits(void) {
+    return PXLocalized(
+        @"Prototype X by MftFM · Original iOS port by hyc1743\nSwitch port by fungalspores · Native renderer by penettrator\nReXGlue contributors · Apple graphics by MoltenVK",
+        @"پروتوتایپ ایکس از \u2066MftFM\u2069 · نسخهٔ اولیهٔ \u2066iOS\u2069 از \u2066hyc1743\u2069\nنسخهٔ سوییچ از \u2066fungalspores\u2069 · رندر بومی از \u2066penettrator\u2069\nمشارکت‌کنندگان \u2066ReXGlue\u2069 · گرافیک اپل با \u2066MoltenVK\u2069",
+        @"Prototype X 由 MftFM 制作 · 原始 iOS 移植由 hyc1743 完成\nSwitch 移植由 fungalspores 完成 · 原生渲染器由 penettrator 开发\nReXGlue 贡献者 · Apple 图形支持由 MoltenVK 提供");
+}
+
 @implementation PrototypeImportViewController {
-    UILabel *_status;
+    UILabel *_languageLabel, *_help, *_status, *_credits;
+    UISegmentedControl *_language;
     UIProgressView *_progress;
-    UIButton *_retry;
-    BOOL _running;
-    BOOL _finished;
+    UIButton *_action;
+    NSUInteger _partCount;
+    double _storageGB;
+    BOOL _running, _finished, _changedDuringImport, _needsRecheck;
     BOOL (^_ready)(void);
 }
+
 - (instancetype)initWithReady:(BOOL (^)(void))ready {
     if ((self = [super init])) _ready = [ready copy];
     return self;
 }
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
-    UILabel *title = [UILabel new];
-    title.text = @"Import Game Files";
-    title.accessibilityTraits |= UIAccessibilityTraitHeader;
-    title.font = [UIFont boldSystemFontOfSize:24];
-    title.textAlignment = NSTextAlignmentCenter;
-    UILabel *help = [UILabel new];
     NSURL *manifestURL = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"dm/PrototypeData.manifest.json"];
     id json = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:manifestURL] ?: [NSData data]
         options:0 error:NULL];
     NSDictionary *manifest = [json isKindOfClass:NSDictionary.class] ? json : nil;
-    NSUInteger partCount = [manifest[@"parts"] isKindOfClass:NSArray.class] ? [manifest[@"parts"] count] : 0;
-    double storageGB = [manifest[@"total_bytes"] isKindOfClass:NSNumber.class] ? [manifest[@"total_bytes"] doubleValue] / 1000000000.0 : 0;
-    NSString *device = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"iPad" : @"iPhone";
-    NSString *folder = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: @"Prototype";
-    if (partCount && storageGB > 0) {
-        help.text = [NSString stringWithFormat:
-            @"In Files, copy all %lu PrototypeData parts to On My %@ → %@ or its ResourcePacks folder.\n"
-            @"Keep the app open and leave at least %.1f GB free for unpacking.",
-            (unsigned long)partCount, device, folder, ceil(storageGB * 10.0) / 10.0];
-    } else {
-        help.text = @"The app needs a valid game data manifest. Check your installation.";
-    }
-    help.numberOfLines = 0;
-    help.font = [UIFont systemFontOfSize:15];
-    help.textAlignment = NSTextAlignmentCenter;
-    _status = [UILabel new];
-    _status.numberOfLines = 0;
-    _status.font = [UIFont systemFontOfSize:14];
-    _status.textAlignment = NSTextAlignmentCenter;
-    UIScrollView *statusScroll = [UIScrollView new];
-    statusScroll.alwaysBounceVertical = YES;
-    _status.translatesAutoresizingMaskIntoConstraints = NO;
-    [statusScroll addSubview:_status];
-    NSLayoutConstraint *statusHeight = [statusScroll.heightAnchor constraintEqualToConstant:88];
-    statusHeight.priority = UILayoutPriorityDefaultHigh;
-    [NSLayoutConstraint activateConstraints:@[
-        [_status.topAnchor constraintEqualToAnchor:statusScroll.contentLayoutGuide.topAnchor],
-        [_status.bottomAnchor constraintEqualToAnchor:statusScroll.contentLayoutGuide.bottomAnchor],
-        [_status.leadingAnchor constraintEqualToAnchor:statusScroll.contentLayoutGuide.leadingAnchor],
-        [_status.trailingAnchor constraintEqualToAnchor:statusScroll.contentLayoutGuide.trailingAnchor],
-        [_status.widthAnchor constraintEqualToAnchor:statusScroll.frameLayoutGuide.widthAnchor],
-        [statusScroll.heightAnchor constraintGreaterThanOrEqualToConstant:32],
-        [statusScroll.heightAnchor constraintLessThanOrEqualToConstant:120],
-        statusHeight
-    ]];
+    _partCount = [manifest[@"parts"] isKindOfClass:NSArray.class] ? [manifest[@"parts"] count] : 0;
+    _storageGB = [manifest[@"total_bytes"] isKindOfClass:NSNumber.class] ? [manifest[@"total_bytes"] doubleValue] / 1000000000.0 : 0;
+
+    UILabel *title = LauncherLabel(UIFontTextStyleTitle1);
+    title.text = @"Prototype X";
+    title.accessibilityTraits |= UIAccessibilityTraitHeader;
+    _languageLabel = LauncherLabel(UIFontTextStyleSubheadline);
+    _language = [[UISegmentedControl alloc] initWithItems:@[@"English", @"Persian", @"Chinese"]];
+    _language.accessibilityIdentifier = @"launcher.language";
+    [_language addTarget:self action:@selector(languageChanged:) forControlEvents:UIControlEventValueChanged];
+    _help = LauncherLabel(UIFontTextStyleSubheadline);
+    _status = LauncherLabel(UIFontTextStyleHeadline);
+    _status.accessibilityIdentifier = @"launcher.status";
     _progress = [UIProgressView new];
-    _progress.accessibilityLabel = @"Current file progress";
-    _retry = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_retry setTitle:@"Check Files and Resume" forState:UIControlStateNormal];
-    [[_retry.heightAnchor constraintGreaterThanOrEqualToConstant:44] setActive:YES];
-    [_retry addTarget:self action:@selector(startImport) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, help, _progress, statusScroll, _retry]];
+    _action = [UIButton buttonWithConfiguration:UIButtonConfiguration.filledButtonConfiguration primaryAction:nil];
+    _action.accessibilityIdentifier = @"launcher.action";
+    [_action addTarget:self action:@selector(performAction) forControlEvents:UIControlEventTouchUpInside];
+    _credits = LauncherLabel(UIFontTextStyleCaption1);
+    _credits.textColor = UIColor.secondaryLabelColor;
+
+    // Scroll the whole panel on compact landscape displays or large Dynamic Type.
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:scroll];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:
+        @[title, _languageLabel, _language, _status, _progress, _help, _action, _credits]];
     stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 12;
+    stack.spacing = 10;
+    [stack setCustomSpacing:4 afterView:_languageLabel];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:stack];
-    NSLayoutConstraint *preferredWidth = [stack.widthAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor multiplier:0.88];
-    preferredWidth.priority = UILayoutPriorityDefaultHigh;
+    [scroll addSubview:stack];
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    UILayoutGuide *content = scroll.contentLayoutGuide;
+    UILayoutGuide *frame = scroll.frameLayoutGuide;
+    NSLayoutConstraint *fit = [content.heightAnchor constraintEqualToAnchor:frame.heightAnchor];
+    fit.priority = UILayoutPriorityDefaultLow;
+    NSLayoutConstraint *width = [stack.widthAnchor constraintEqualToAnchor:frame.widthAnchor constant:-40];
+    width.priority = UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
-        [stack.centerXAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.centerXAnchor],
-        [stack.centerYAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.centerYAnchor constant:-16],
-        [stack.topAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:12],
-        [stack.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-48],
-        [stack.widthAnchor constraintLessThanOrEqualToConstant:680],
-        [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:24],
-        [stack.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-24],
-        preferredWidth
+        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [content.widthAnchor constraintEqualToAnchor:frame.widthAnchor],
+        [content.heightAnchor constraintGreaterThanOrEqualToAnchor:frame.heightAnchor], fit,
+        [stack.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
+        [stack.topAnchor constraintGreaterThanOrEqualToAnchor:content.topAnchor constant:12],
+        [stack.bottomAnchor constraintLessThanOrEqualToAnchor:content.bottomAnchor constant:-12],
+        [stack.widthAnchor constraintLessThanOrEqualToConstant:560], width,
+        [stack.widthAnchor constraintLessThanOrEqualToAnchor:frame.widthAnchor constant:-24],
+        [_language.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [_action.heightAnchor constraintGreaterThanOrEqualToConstant:44]
     ]];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(startImport)
+    [self updateLanguage];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(activated:)
         name:UISceneDidActivateNotification object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(startImport)
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(activated:)
         name:UIApplicationDidBecomeActiveNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(backgrounded:)
+        name:UIApplicationDidEnterBackgroundNotification object:nil];
 }
+
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self startImport];
 }
+- (void)backgrounded:(NSNotification *)notification {
+    // Files can change while the launcher is away. Recheck the receipt on return.
+    _needsRecheck = YES;
+    _finished = NO;
+    _action.enabled = NO;
+}
+- (void)activated:(NSNotification *)notification { [self startImport]; }
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
-- (void)finishIfActive {
-    if (!_finished || !_ready || !ImportWindowActive(self.view.window)) return;
+
+- (void)languageChanged:(UISegmentedControl *)sender {
+    NSInteger index = sender.selectedSegmentIndex;
+    if (index < 0 || index > 2) return;
+    PXSetLanguage(@[@"en", @"fa", @"zh-Hans"][index]);
+    // The installer can reuse a preformatted phase for an entire file. Show
+    // localized progress without restarting a multi-gigabyte transfer.
+    _changedDuringImport = _running;
+    [self updateLanguage];
+    if (!_running && !_finished) {
+        _status.text = PXLocalized(@"Check your game files, then try again.",
+                                   @"فایل‌های بازی را بررسی کنید و دوباره تلاش کنید.",
+                                   @"请检查游戏文件，然后重试。");
+    }
+}
+
+- (void)updateLanguage {
+    NSString *language = PXLanguage();
+    BOOL rtl = [language isEqualToString:@"fa"];
+    self.view.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft
+                                            : UISemanticContentAttributeForceLeftToRight;
+    _language.selectedSegmentIndex = rtl ? 1 : ([language isEqualToString:@"zh-Hans"] ? 2 : 0);
+    [_language setTitle:PXLocalized(@"English", @"انگلیسی", @"英语") forSegmentAtIndex:0];
+    [_language setTitle:PXLocalized(@"Persian", @"فارسی", @"波斯语") forSegmentAtIndex:1];
+    [_language setTitle:PXLocalized(@"Chinese", @"چینی", @"简体中文") forSegmentAtIndex:2];
+    _languageLabel.text = PXLocalized(@"Launcher language", @"زبان راه‌انداز", @"启动器语言");
+    _language.accessibilityLabel = _languageLabel.text;
+    _progress.accessibilityLabel = PXLocalized(@"Current file progress", @"پیشرفت فایل فعلی", @"当前文件进度");
+    _credits.text = PrototypeLauncherCredits();
+    for (UIView *view in @[_languageLabel, _language, _status, _progress, _help, _action, _credits])
+        view.accessibilityLanguage = language;
+    NSString *device = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"iPad" : @"iPhone";
+    NSString *folder = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: @"Prototype";
+    if (_partCount && _storageGB > 0) {
+        _help.text = [NSString stringWithFormat:PXLocalized(
+            @"In Files, copy all %lu PrototypeData parts to On My %@ → %@ or its ResourcePacks folder. Keep the app open and leave at least %.1f GB free for unpacking.",
+            @"در برنامهٔ Files، هر %lu بخش \u2066PrototypeData\u2069 را در مسیر \u2066On My %@ → %@\u2069 یا پوشهٔ \u2066ResourcePacks\u2069 داخل آن کپی کنید. برنامه را باز نگه دارید و حداقل %.1f گیگابایت فضا برای استخراج خالی بگذارید.",
+            @"在“文件”中，将全部 %lu 个 PrototypeData 分卷复制到“我的 %@”→“%@”或其中的 ResourcePacks 文件夹。请保持应用打开，并预留至少 %.1f GB 空间用于解包。"),
+            (unsigned long)_partCount, device, folder, ceil(_storageGB * 10.0) / 10.0];
+    } else {
+        _help.text = PXLocalized(@"The game file list is invalid. Check your installation.",
+                                 @"فهرست فایل‌های بازی معتبر نیست. نصب برنامه را بررسی کنید.",
+                                 @"游戏文件清单无效。请检查应用安装。");
+    }
+    [self updateState];
+}
+
+- (void)updateState {
+    _help.hidden = _finished;
+    _progress.hidden = !_running;
+    _action.enabled = !_running && _ready != nil;
+    UIButtonConfiguration *button = _action.configuration;
+    button.title = _finished ? PXLocalized(@"Start Game", @"شروع بازی", @"开始游戏")
+                   : _running ? PXLocalized(@"Preparing…", @"در حال آماده‌سازی…", @"正在准备…")
+                              : PXLocalized(@"Check Files and Resume", @"بررسی فایل‌ها و ادامه", @"重新检查并继续");
+    _action.configuration = button;
+    if (_finished) _status.text = PXLocalized(@"Game files ready", @"فایل‌های بازی آماده‌اند", @"游戏文件已就绪");
+    else if (_running) _status.text = PXLocalized(@"Preparing game files…", @"در حال آماده‌سازی فایل‌های بازی…", @"正在准备游戏文件…");
+}
+
+- (void)performAction {
+    if (!_finished) { [self startImport]; return; }
+    if (!_ready || _running || !ImportWindowActive(self.view.window)) return;
+    _action.enabled = NO;
     if (_ready()) _ready = nil;
     else {
         _finished = NO;
-        _status.text = @"Check game/default.xex and game/00art.rcf, then try again.";
+        [self updateState];
+        _status.text = PXLocalized(@"Check game/default.xex and game/00art.rcf, then try again.",
+                                   @"فایل‌های \u2066game/default.xex\u2069 و \u2066game/00art.rcf\u2069 را بررسی کنید و دوباره تلاش کنید.",
+                                   @"请检查 game/default.xex 和 game/00art.rcf，然后重试。");
     }
 }
+
 - (void)startImport {
-    [self finishIfActive];
     if (_running || _finished || !ImportWindowActive(self.view.window)) return;
+    _needsRecheck = NO;
     _running = YES;
-    _retry.enabled = NO;
+    _changedDuringImport = NO;
     _progress.progress = 0;
-    _status.text = @"Checking game files…";
+    [self updateState];
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
@@ -127,22 +216,26 @@ static BOOL ImportWindowActive(UIWindow *window) {
             PrototypeResourceInstaller *installer = [[PrototypeResourceInstaller alloc] initWithManifestURL:manifest documentsURL:documents error:&error];
             BOOL ok = installer && [installer installWithProgress:^(NSString *phase, double fraction) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    self->_status.text = phase;
+                    if (!self->_changedDuringImport) self->_status.text = phase;
                     self->_progress.progress = (float)fraction;
                 });
             } error:&error];
             fprintf(stderr, "resources: %s\n", ok ? "ready" : error.localizedDescription.UTF8String);
             dispatch_async(dispatch_get_main_queue(), ^{
                 self->_running = NO;
+                if (self->_needsRecheck) {
+                    UIApplication.sharedApplication.idleTimerDisabled = NO;
+                    [self startImport];
+                    return;
+                }
                 self->_finished = ok;
-                self->_retry.enabled = YES;
                 UIApplication.sharedApplication.idleTimerDisabled = NO;
-                if (ok) {
-                    self->_status.text = @"Game files ready. Launching…";
-                    self->_progress.progress = 1;
-                    [self finishIfActive];
-                } else {
-                    self->_status.text = error.localizedDescription ?: @"Check that all parts finished copying and try again.";
+                [self updateState];
+                if (!ok) {
+                    self->_status.text = error.localizedDescription ?: PXLocalized(
+                        @"Check that all parts finished copying and try again.",
+                        @"مطمئن شوید که کپی همهٔ بخش‌ها تمام شده است و دوباره تلاش کنید.",
+                        @"请确认所有分卷已复制完成，然后重试。");
                 }
             });
         }

@@ -11,6 +11,8 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import "PrototypeImportViewController.h"
+#import "PrototypeLanguage.h"
+extern "C" NSString *PrototypeLauncherCredits(void);
 
 #import "PrototypeVulkanLifecycle.h"
 #include <mach/mach.h>
@@ -120,50 +122,63 @@ static void InstallMemoryDiagnostics(void) {
 @property(nonatomic, copy) void (^retry)(void);
 @end
 
-static void AddCredits(UIViewController *controller) {
-    UILabel *credits = [UILabel new];
-    credits.text = @"Switch port: fungalspores · Native renderer: penettrator\nReXGlue contributors · Apple graphics: MoltenVK";
-    credits.font = [UIFont systemFontOfSize:12];
-    credits.textColor = UIColor.secondaryLabelColor;
-    credits.textAlignment = NSTextAlignmentCenter;
-    credits.numberOfLines = 0;
-    credits.translatesAutoresizingMaskIntoConstraints = NO;
-    [controller.view addSubview:credits];
-    [NSLayoutConstraint activateConstraints:@[
-        [credits.centerXAnchor constraintEqualToAnchor:controller.view.safeAreaLayoutGuide.centerXAnchor],
-        [credits.bottomAnchor constraintEqualToAnchor:controller.view.safeAreaLayoutGuide.bottomAnchor constant:-8],
-        [credits.widthAnchor constraintLessThanOrEqualToAnchor:controller.view.safeAreaLayoutGuide.widthAnchor multiplier:0.94]
-    ]];
-}
-
 @implementation PrototypeSDLStartupError
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.view.semanticContentAttribute = [PXLanguage() isEqualToString:@"fa"]
+        ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
     UILabel *title = [UILabel new];
-    title.text = @"Could not launch the game";
-    title.font = [UIFont boldSystemFontOfSize:25];
-    title.textAlignment = NSTextAlignmentCenter;
+    title.text = PXLocalized(@"Could not launch the game", @"بازی اجرا نشد", @"无法启动游戏");
+    title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle2];
+    title.accessibilityTraits |= UIAccessibilityTraitHeader;
     UILabel *message = [UILabel new];
-    message.text = [self.message stringByAppendingString:@"\n\nCheck log.txt and engine.log in the app’s folder in Files, then try again."];
-    message.numberOfLines = 0;
-    message.textAlignment = NSTextAlignmentCenter;
+    message.text = [self.message stringByAppendingString:PXLocalized(
+        @"\n\nCheck log.txt and engine.log in the app’s folder in Files, then try again.",
+        @"\n\nدر برنامهٔ Files، فایل‌های \u2066log.txt\u2069 و \u2066engine.log\u2069 را در پوشهٔ برنامه بررسی کنید و دوباره تلاش کنید.",
+        @"\n\n请在“文件”的应用文件夹中检查 log.txt 和 engine.log，然后重试。")];
+    message.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     UIButton *retry = [UIButton buttonWithType:UIButtonTypeSystem];
-    [retry setTitle:@"Try Again" forState:UIControlStateNormal];
+    [retry setTitle:PXLocalized(@"Try Again", @"تلاش دوباره", @"重试") forState:UIControlStateNormal];
+    retry.accessibilityLanguage = PXLanguage();
     [retry addTarget:self action:@selector(retryStartup) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, message, retry]];
+    UILabel *credits = [UILabel new];
+    credits.text = PrototypeLauncherCredits();
+    credits.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+    credits.textColor = UIColor.secondaryLabelColor;
+    for (UILabel *label in @[title, message, credits]) {
+        label.numberOfLines = 0;
+        label.adjustsFontForContentSizeCategory = YES;
+        label.textAlignment = NSTextAlignmentCenter;
+        label.accessibilityLanguage = PXLanguage();
+    }
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:scroll];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, message, retry, credits]];
     stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 18;
+    stack.spacing = 12;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:stack];
+    [scroll addSubview:stack];
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    UILayoutGuide *content = scroll.contentLayoutGuide;
+    UILayoutGuide *frame = scroll.frameLayoutGuide;
+    NSLayoutConstraint *fit = [content.heightAnchor constraintEqualToAnchor:frame.heightAnchor];
+    fit.priority = UILayoutPriorityDefaultLow;
     [NSLayoutConstraint activateConstraints:@[
-        [stack.centerXAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.centerXAnchor],
-        [stack.centerYAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.centerYAnchor],
-        [stack.widthAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor multiplier:0.86],
-        [stack.topAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:12],
-        [stack.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-52]
+        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [content.widthAnchor constraintEqualToAnchor:frame.widthAnchor],
+        [content.heightAnchor constraintGreaterThanOrEqualToAnchor:frame.heightAnchor], fit,
+        [stack.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
+        [stack.widthAnchor constraintEqualToAnchor:frame.widthAnchor multiplier:0.86],
+        [stack.topAnchor constraintGreaterThanOrEqualToAnchor:content.topAnchor constant:12],
+        [stack.bottomAnchor constraintLessThanOrEqualToAnchor:content.bottomAnchor constant:-12],
+        [retry.heightAnchor constraintGreaterThanOrEqualToConstant:44]
     ]];
-    AddCredits(self);
 }
 - (void)retryStartup { if (self.retry) self.retry(); }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
@@ -211,7 +226,8 @@ static bool WaitForRetry(NSString *message, SDL_Window *sdlWindow = nullptr) {
     UIViewController *previous = window.rootViewController;
     __block BOOL retry = NO;
     PrototypeSDLStartupError *controller = [PrototypeSDLStartupError new];
-    controller.message = message ?: @"An unknown error interrupted startup.";
+    controller.message = message ?: PXLocalized(@"An unknown error interrupted startup.",
+                @"خطایی ناشناخته راه‌اندازی را متوقف کرد.", @"启动时发生未知错误。");
     controller.retry = ^{ retry = YES; };
     window.rootViewController = controller;
     [window makeKeyAndVisible];
@@ -233,7 +249,8 @@ static NSError *StartupError(NSString *message) {
 static bool PrepareDocuments(NSURL **documents, NSError **error) {
     NSFileManager *files = NSFileManager.defaultManager;
     NSURL *root = [files URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
-    if (!root) { *error = StartupError(@"Could not find the app’s Documents folder."); return false; }
+    if (!root) { *error = StartupError(PXLocalized(@"Could not find the app’s Documents folder.",
+                @"پوشهٔ Documents برنامه پیدا نشد.", @"找不到应用的 Documents 文件夹。")); return false; }
     if (![files createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:error]) return false;
     for (NSString *name in @[@"game", @"saves", @"cache", @"ResourcePacks"])
         if (![files createDirectoryAtURL:[root URLByAppendingPathComponent:name isDirectory:YES]
@@ -254,7 +271,8 @@ static bool PrepareDocuments(NSURL **documents, NSError **error) {
         if (fd < 0 || dup2(fd, STDERR_FILENO) < 0 || dup2(fd, STDOUT_FILENO) < 0) {
             int saved = errno;
             if (fd >= 0 && fd != STDERR_FILENO && fd != STDOUT_FILENO) close(fd);
-            *error = StartupError([NSString stringWithFormat:@"Could not create the startup log (%s)", strerror(saved)]);
+            *error = StartupError([NSString stringWithFormat:PXLocalized(@"Could not create the startup log (%s)",
+                @"ایجاد گزارش راه‌اندازی ممکن نشد (\u2066%s\u2069)", @"无法创建启动日志（%s）"), strerror(saved)]);
             return false;
         }
         if (fd != STDERR_FILENO && fd != STDOUT_FILENO) close(fd);
@@ -267,7 +285,8 @@ static bool PrepareDocuments(NSURL **documents, NSError **error) {
     NSURL *config = [root URLByAppendingPathComponent:@"prototype.toml"];
     BOOL directory = NO;
     if ([files fileExistsAtPath:config.path isDirectory:&directory]) {
-        if (directory) { *error = StartupError(@"Replace the prototype.toml folder with a configuration file."); return false; }
+        if (directory) { *error = StartupError(PXLocalized(@"Replace the prototype.toml folder with a configuration file.",
+                @"به جای پوشهٔ \u2066prototype.toml\u2069، فایل تنظیمات را قرار دهید.", @"请将 prototype.toml 文件夹替换为配置文件。")); return false; }
     } else {
         NSURL *bundled = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"dm/prototype.toml"];
         if (![files copyItemAtURL:bundled toURL:config error:error]) return false;
@@ -357,7 +376,8 @@ static bool PrepareDocuments(NSURL **documents, NSError **error) {
         setenv("PROTOTYPE_GAME_ROOT", game.fileSystemRepresentation, 1) ||
         setenv("PROTOTYPE_SAVE_ROOT", saves.fileSystemRepresentation, 1) ||
         setenv("PROTOTYPE_CONFIG_PATH", config.fileSystemRepresentation, 1) || chdir(root.fileSystemRepresentation)) {
-        *error = StartupError([NSString stringWithFormat:@"Could not set up the game folder (%s)", strerror(errno)]);
+        *error = StartupError([NSString stringWithFormat:PXLocalized(@"Could not set up the game folder (%s)",
+                @"تنظیم پوشهٔ بازی ممکن نشد (\u2066%s\u2069)", @"无法设置游戏文件夹（%s）"), strerror(errno)]);
         return false;
     }
     *documents = root;
@@ -375,7 +395,6 @@ static bool ImportResources(SDL_Window *sdlWindow) {
     }];
     window.rootViewController = controller;
     [window makeKeyAndVisible];
-    AddCredits(controller);
     bool running = true;
     while (!ready && running) {
         @autoreleasepool { running = PumpStartupUI(); }
@@ -414,7 +433,8 @@ static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
             SDL_SetHint(SDL_HINT_JOYSTICK_MFI, "0");
             SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
             if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
-                NSString *message = [NSString stringWithFormat:@"Could not start SDL (%s)", SDL_GetError()];
+                NSString *message = [NSString stringWithFormat:PXLocalized(@"Could not start SDL (%s)",
+                @"اجرای SDL ممکن نشد (\u2066%s\u2069)", @"无法启动 SDL（%s）"), SDL_GetError()];
                 SDL_Quit();
                 if (!WaitForRetry(message)) return EXIT_SUCCESS;
                 continue;
@@ -422,7 +442,8 @@ static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
             SDL_Window *window = SDL_CreateWindow("Prototype X resources", 1280, 720,
                 SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if (!window || !NativeWindow(window)) {
-                NSString *message = [NSString stringWithFormat:@"Could not create the game window (%s)", SDL_GetError()];
+                NSString *message = [NSString stringWithFormat:PXLocalized(@"Could not create the game window (%s)",
+                @"ایجاد پنجرهٔ بازی ممکن نشد (\u2066%s\u2069)", @"无法创建游戏窗口（%s）"), SDL_GetError()];
                 bool retry = WaitForRetry(message, window);
                 if (window) SDL_DestroyWindow(window);
                 SDL_Quit();
@@ -453,15 +474,18 @@ static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
             try {
                 result = prototype_game_main(static_cast<int>(arguments.size()), pointers.data());
             } catch (const std::exception &exception) {
-                failure = [NSString stringWithFormat:@"The game stopped during startup (%s)", exception.what()];
+                failure = [NSString stringWithFormat:PXLocalized(@"The game stopped during startup (%s)",
+                @"بازی هنگام راه‌اندازی متوقف شد (\u2066%s\u2069)", @"游戏在启动时停止运行（%s）"), exception.what()];
             } catch (...) {
-                failure = @"An unexpected error interrupted startup.";
+                failure = PXLocalized(@"An unexpected error interrupted startup.",
+                @"خطایی غیرمنتظره راه‌اندازی را متوقف کرد.", @"启动时发生意外错误。");
             }
             UIApplication.sharedApplication.idleTimerDisabled = NO;
             if (watching) SDL_RemoveEventWatch(GameWindowShown, nullptr);
             fprintf(stderr, "[prototype-source] SDK entry returned %d\n", result);
             if (!failure && result == EXIT_SUCCESS) { SDL_Quit(); return result; }
-            if (!failure) failure = [NSString stringWithFormat:@"The game exited with code %d.", result];
+            if (!failure) failure = [NSString stringWithFormat:PXLocalized(@"The game exited with code %d.",
+                @"بازی با کد %d بسته شد.", @"游戏退出，代码为 %d。"), result];
             bool retry = WaitForRetry(failure);
             SDL_Quit();
             if (!retry) return result;

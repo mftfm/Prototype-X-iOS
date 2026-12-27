@@ -1,4 +1,5 @@
 #import "PrototypeResourceInstaller.h"
+#import "PrototypeLanguage.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -20,9 +21,14 @@ static BOOL Failure(NSError **error, NSInteger code, NSString *message) {
         code:code userInfo:@{NSLocalizedDescriptionKey: message}];
     return NO;
 }
-static BOOL DiskFailure(NSError **error, NSString *operation) {
+static BOOL DiskFailureNamed(NSError **error, NSString *operation, NSString *name) {
+    // Capture errno before reading preferences or formatting the path.
     int code = errno;
-    return Failure(error, 4, [NSString stringWithFormat:@"%@ (%s)", operation, strerror(code)]);
+    NSString *message = name ? [NSString stringWithFormat:PXText(operation), name] : PXText(operation);
+    return Failure(error, 4, [NSString stringWithFormat:@"%@ (%s)", message, strerror(code)]);
+}
+static BOOL DiskFailure(NSError **error, NSString *operation) {
+    return DiskFailureNamed(error, operation, nil);
 }
 static BOOL Integer(id value, uint64_t *out) {
     if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return NO;
@@ -68,7 +74,7 @@ static int DirectoryAt(int parent, NSString *name, BOOL create, NSError **error)
         }
         fd = openat(parent, name.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     }
-    if (fd < 0) DiskFailure(error, [NSString stringWithFormat:@"Could not safely open the folder %@", name]);
+    if (fd < 0) DiskFailureNamed(error, @"Could not safely open the folder %@", name);
     return fd;
 }
 static int ParentAt(int root, NSString *path, BOOL create, NSString **leaf, BOOL *missing, NSError **error) {
@@ -91,12 +97,12 @@ static int FileAt(int parent, NSString *name, BOOL *missing, NSError **error) {
     int fd = openat(parent, name.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
         if (errno == ENOENT) { if (missing) *missing = YES; }
-        else DiskFailure(error, [NSString stringWithFormat:@"Could not safely read %@", name]);
+        else DiskFailureNamed(error, @"Could not safely read %@", name);
         return -1;
     }
     struct stat st;
     if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
-        close(fd); Failure(error, 5, [NSString stringWithFormat:@"Replace %@ with a regular file. Links are unsupported.", name]); return -1;
+        close(fd); Failure(error, 5, [NSString stringWithFormat:PXText(@"Replace %@ with a regular file. Links are unsupported."), name]); return -1;
     }
     return fd;
 }
@@ -109,7 +115,7 @@ static NSDictionary *Stamp(struct stat *s) {
 static NSData *ReadSmall(int fd, NSError **error) {
     struct stat st;
     if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 0 || st.st_size > 16 * 1024 * 1024) {
-        Failure(error, 1, @"The manifest or verification record has an invalid size."); return nil;
+        Failure(error, 1, PXText(@"The manifest or verification record has an invalid size.")); return nil;
     }
     NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)st.st_size];
     size_t done = 0;
@@ -142,14 +148,14 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
 - (instancetype)initWithManifestURL:(NSURL *)manifestURL documentsURL:(NSURL *)documentsURL error:(NSError **)error {
     if (!(self = [super init])) return nil;
     if (!manifestURL.isFileURL || !documentsURL.isFileURL) {
-        Failure(error, 1, @"Invalid manifest or Documents folder."); return nil;
+        Failure(error, 1, PXText(@"Invalid manifest or Documents folder.")); return nil;
     }
     int fd = open(manifestURL.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) { DiskFailure(error, @"Could not open the built-in game data manifest"); return nil; }
     NSData *data = ReadSmall(fd, error); close(fd); if (!data) return nil;
     id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:error];
     if (![json isKindOfClass:NSDictionary.class]) {
-        Failure(error, 1, @"The built-in game data manifest is invalid."); return nil;
+        Failure(error, 1, PXText(@"The built-in game data manifest is invalid.")); return nil;
     }
     _manifest = json; _manifestHash = DataHash(data);
     _documentsURL = [documentsURL copy]; _gameURL = [documentsURL URLByAppendingPathComponent:@"game" isDirectory:YES];
@@ -163,10 +169,10 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
         !Integer(m[@"total_bytes"], &total) || !Integer(m[@"file_count"], &count) ||
         !Integer(m[@"part_bytes"], &partBytes) || !partBytes || partBytes > 512ull * 1024 * 1024 ||
         ![m[@"files"] isKindOfClass:NSArray.class] || ![m[@"parts"] isKindOfClass:NSArray.class])
-        return Failure(error, 1, @"Unsupported game data manifest format.");
+        return Failure(error, 1, PXText(@"Unsupported game data manifest format."));
     NSArray *files = m[@"files"], *parts = m[@"parts"];
     if (count != files.count || !count || !parts.count || parts.count > 9999)
-        return Failure(error, 1, @"Invalid file or part count in the manifest.");
+        return Failure(error, 1, PXText(@"Invalid file or part count in the manifest."));
     uint64_t partTotal = 0;
     for (NSUInteger i = 0; i < parts.count; i++) {
         id part = parts[i]; uint64_t size;
@@ -174,10 +180,10 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
         if (![part isKindOfClass:NSDictionary.class] || ![part[@"name"] isEqual:name] ||
             !Integer(part[@"size"], &size) || !size || size > partBytes ||
             (i + 1 < parts.count && size != partBytes) || !HashString(part[@"sha256"]) || partTotal > LLONG_MAX - size)
-            return Failure(error, 1, @"Invalid part details in the manifest.");
+            return Failure(error, 1, PXText(@"Invalid part details in the manifest."));
         partTotal += size;
     }
-    if (partTotal != total) return Failure(error, 1, @"The total size does not match the listed parts.");
+    if (partTotal != total) return Failure(error, 1, PXText(@"The total size does not match the listed parts."));
     uint64_t fileTotal = 0, cursorOffset = 0; NSUInteger cursorPart = 0;
     NSString *previous = nil; BOOL marker = NO;
     NSMutableSet<NSString *> *canonicalFiles = [NSMutableSet set], *canonicalDirectories = [NSMutableSet set];
@@ -187,7 +193,7 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
         if (![file isKindOfClass:NSDictionary.class] || !SafePath(file[@"path"]) ||
             !HashString(file[@"sha256"]) || !Integer(file[@"size"], &size) ||
             ![file[@"segments"] isKindOfClass:NSArray.class])
-            return Failure(error, 1, @"The manifest contains an invalid file path or file details.");
+            return Failure(error, 1, PXText(@"The manifest contains an invalid file path or file details."));
         NSString *path = file[@"path"];
         NSString *rawPrefix = @"";
         for (NSString *component in [path componentsSeparatedByString:@"/"]) {
@@ -195,25 +201,25 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
             NSString *key = [[rawPrefix stringByFoldingWithOptions:NSCaseInsensitiveSearch
                 locale:[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]] precomposedStringWithCanonicalMapping];
             if (prefixSpellings[key] && ![prefixSpellings[key] isEqual:rawPrefix])
-                return Failure(error, 1, @"Folder names conflict in capitalization or Unicode spelling.");
+                return Failure(error, 1, PXText(@"Folder names conflict in capitalization or Unicode spelling."));
             prefixSpellings[key] = rawPrefix;
         }
         NSString *canonical = [[[path precomposedStringWithCanonicalMapping]
             stringByFoldingWithOptions:NSCaseInsensitiveSearch locale:[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]]
             precomposedStringWithCanonicalMapping];
         if ([canonicalFiles containsObject:canonical] || [canonicalDirectories containsObject:canonical])
-            return Failure(error, 1, @"Game paths conflict in capitalization, Unicode spelling or folder names.");
+            return Failure(error, 1, PXText(@"Game paths conflict in capitalization, Unicode spelling or folder names."));
         NSArray<NSString *> *components = [canonical componentsSeparatedByString:@"/"];
         NSString *directory = @"";
         for (NSUInteger i = 0; i + 1 < components.count; i++) {
             directory = directory.length ? [directory stringByAppendingFormat:@"/%@", components[i]] : components[i];
             if ([canonicalFiles containsObject:directory])
-                return Failure(error, 1, @"A file and a folder share the same path.");
+                return Failure(error, 1, PXText(@"A file and a folder share the same path."));
             [canonicalDirectories addObject:directory];
         }
         [canonicalFiles addObject:canonical];
         if (previous && [previous compare:path options:NSLiteralSearch] != NSOrderedAscending)
-            return Failure(error, 1, @"File paths are duplicated or out of order.");
+            return Failure(error, 1, PXText(@"File paths are duplicated or out of order."));
         previous = path; if ([path isEqual:@"game/default.xex"]) marker = YES;
         uint64_t covered = 0;
         for (id segment in file[@"segments"]) {
@@ -221,19 +227,19 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
             if (![segment isKindOfClass:NSDictionary.class] || !Integer(segment[@"part"], &index) ||
                 !Integer(segment[@"offset"], &offset) || !Integer(segment[@"length"], &length) || !length ||
                 index != cursorPart || offset != cursorOffset || index >= parts.count)
-                return Failure(error, 1, @"Invalid part range in the manifest.");
+                return Failure(error, 1, PXText(@"Invalid part range in the manifest."));
             uint64_t limit = [parts[(NSUInteger)index][@"size"] unsignedLongLongValue];
             if (offset > limit || length > limit - offset || covered > size || length > size - covered)
-                return Failure(error, 1, @"A segment extends beyond the part or file.");
+                return Failure(error, 1, PXText(@"A segment extends beyond the part or file."));
             covered += length; cursorOffset += length;
             if (cursorOffset == limit) { cursorPart++; cursorOffset = 0; }
         }
         if (covered != size || fileTotal > LLONG_MAX - size)
-            return Failure(error, 1, @"A file size does not match its segments.");
+            return Failure(error, 1, PXText(@"A file size does not match its segments."));
         fileTotal += size;
     }
     if (!marker || fileTotal != total || cursorPart != parts.count || cursorOffset)
-        return Failure(error, 1, @"The manifest does not cover all required game data.");
+        return Failure(error, 1, PXText(@"The manifest does not cover all required game data."));
     return YES;
 }
 - (NSString *)hashFD:(int)fd size:(uint64_t)size buffer:(NSMutableData *)buffer
@@ -245,12 +251,12 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
         size_t nbytes = (size_t)MIN((uint64_t)buffer.length, size - done);
         ssize_t n = pread(fd, buffer.mutableBytes, nbytes, (off_t)done);
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) { Failure(error, 3, @"Could not read the entire file. Wait for copying to finish and try again."); return nil; }
+        if (n <= 0) { Failure(error, 3, PXText(@"Could not read the entire file. Wait for copying to finish and try again.")); return nil; }
         CC_SHA256_Update(&context, buffer.bytes, (CC_LONG)n); done += (uint64_t)n;
         if (progress) progress(phase, size ? (double)done / (double)size : 1);
     }
     if (fstat(fd, &after) || ![Stamp(&before) isEqual:Stamp(&after)]) {
-        Failure(error, 3, @"A file changed during verification. Wait for copying to finish and try again."); return nil;
+        Failure(error, 3, PXText(@"A file changed during verification. Wait for copying to finish and try again.")); return nil;
     }
     unsigned char result[CC_SHA256_DIGEST_LENGTH]; CC_SHA256_Final(result, &context);
     return Hex(result);
@@ -281,7 +287,7 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
     for (NSDictionary *file in _manifest[@"files"]) {
         NSDictionary *stamp = [self fileStamp:file root:game error:error];
         if (!stamp || ![stamp isEqual:verified[file[@"path"]]])
-            return Failure(error, 4, @"A file changed after verification. Wait for copying to finish and try again.");
+            return Failure(error, 4, PXText(@"A file changed after verification. Wait for copying to finish and try again."));
         stamps[file[@"path"]] = stamp;
     }
     NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"schema": @1,
@@ -290,7 +296,7 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
     struct stat oldReceipt;
     if (fstatat(game, ReceiptName.fileSystemRepresentation, &oldReceipt, AT_SYMLINK_NOFOLLOW) == 0 &&
         (!S_ISREG(oldReceipt.st_mode) || oldReceipt.st_nlink != 1))
-        return Failure(error, 5, @"The verification record must be a regular file.");
+        return Failure(error, 5, PXText(@"The verification record must be a regular file."));
     NSString *temporary = [@".prototype-receipt-" stringByAppendingString:NSUUID.UUID.UUIDString];
     int fd = openat(game, temporary.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return DiskFailure(error, @"Could not create the verification record");
@@ -312,7 +318,7 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
     if (output < 0) { close(parent); return DiskFailure(error, @"Could not create the game file"); }
     struct stat partial;
     if (fstat(output, &partial) || !S_ISREG(partial.st_mode) || partial.st_nlink != 1) {
-        close(output); close(parent); return Failure(error, 5, @"The temporary game file must be a regular file.");
+        close(output); close(parent); return Failure(error, 5, PXText(@"The temporary game file must be a regular file."));
     }
     if (ftruncate(output, 0)) { close(output); close(parent); return DiskFailure(error, @"Could not reset the temporary game file"); }
     BOOL ok = YES; CC_SHA256_CTX context; CC_SHA256_Init(&context);
@@ -325,7 +331,7 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
             size_t amount = (size_t)MIN(remaining, (uint64_t)buffer.length);
             ssize_t n = pread(fd, buffer.mutableBytes, amount, (off_t)offset);
             if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) { ok = Failure(error, 3, @"Could not read a part. Wait for copying to finish and try again."); break; }
+            if (n <= 0) { ok = Failure(error, 3, PXText(@"Could not read a part. Wait for copying to finish and try again.")); break; }
             if (!WriteAll(output, buffer.bytes, (size_t)n, error)) { ok = NO; break; }
             CC_SHA256_Update(&context, buffer.bytes, (CC_LONG)n);
             offset += (uint64_t)n; remaining -= (uint64_t)n; done += (uint64_t)n;
@@ -335,12 +341,12 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
     }
     unsigned char hash[CC_SHA256_DIGEST_LENGTH]; CC_SHA256_Final(hash, &context);
     if (ok && (done != size || ![Hex(hash) isEqual:file[@"sha256"]]))
-        ok = Failure(error, 3, [NSString stringWithFormat:@"Verification failed for %@. Copy the corresponding parts again.", file[@"path"]]);
+        ok = Failure(error, 3, [NSString stringWithFormat:PXText(@"Verification failed for %@. Copy the corresponding parts again."), file[@"path"]]);
     if (ok && fsync(output)) ok = DiskFailure(error, @"Could not save the game file");
     struct stat destination;
     if (ok && fstatat(parent, leaf.fileSystemRepresentation, &destination, AT_SYMLINK_NOFOLLOW) == 0 &&
         (!S_ISREG(destination.st_mode) || destination.st_nlink != 1))
-        ok = Failure(error, 5, @"The destination must be a regular file.");
+        ok = Failure(error, 5, PXText(@"The destination must be a regular file."));
     if (ok && renameat(parent, temporary.fileSystemRepresentation, parent, leaf.fileSystemRepresentation))
         ok = DiskFailure(error, @"Could not replace the game file");
     if (ok) {
@@ -364,10 +370,10 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
         docs = open(_documentsURL.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (docs < 0) return DiskFailure(error, @"Could not safely open the Documents folder");
         lock = openat(docs, ".prototype-resource-import.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB)) return Failure(error, 4, @"Another import may be running. Try again shortly.");
+        if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB)) return Failure(error, 4, PXText(@"Another import may be running. Try again shortly."));
         game = DirectoryAt(docs, @"game", YES, error); if (game < 0) return NO;
-        progress(@"Checking game files…", 0);
-        if ([self receiptMatches:game]) { progress(@"Game files ready", 1); return YES; }
+        progress(PXText(@"Checking game files…"), 0);
+        if ([self receiptMatches:game]) { progress(PXText(@"Game files ready"), 1); return YES; }
         NSMutableData *buffer = [NSMutableData dataWithLength:ChunkSize];
         NSMutableArray<NSDictionary *> *pending = [NSMutableArray array];
         NSMutableDictionary *verified = [NSMutableDictionary dictionary];
@@ -384,7 +390,7 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
                 if (fd < 0) { [pending addObject:file]; continue; }
                 struct stat st; BOOL sizeMatches = fstat(fd, &st) == 0 && (uint64_t)st.st_size == [file[@"size"] unsignedLongLongValue];
                 NSString *actual = sizeMatches ? [self hashFD:fd size:(uint64_t)st.st_size buffer:buffer
-                    phase:[@"Verifying " stringByAppendingString:file[@"path"]] progress:progress error:&readError] : nil;
+                    phase:[NSString stringWithFormat:PXText(@"Verifying %@"), file[@"path"]] progress:progress error:&readError] : nil;
                 NSDictionary *stamp = nil;
                 if ([actual isEqual:file[@"sha256"]] && fstat(fd, &st) == 0) stamp = Stamp(&st);
                 close(fd);
@@ -395,7 +401,7 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
         }
         if (scanError) { if (error) *error = scanError; return NO; }
         if (!pending.count) {
-            BOOL ok = [self writeReceipt:game verified:verified error:error]; if (ok) progress(@"Game files ready", 1); return ok;
+            BOOL ok = [self writeReceipt:game verified:verified error:error]; if (ok) progress(PXText(@"Game files ready"), 1); return ok;
         }
         NSMutableArray<NSString *> *missingNames = [NSMutableArray array];
         for (NSDictionary *part in _manifest[@"parts"]) {
@@ -411,29 +417,29 @@ static BOOL WriteAll(int fd, const void *data, size_t length, NSError **error) {
             [partFDs addObject:@(fd)];
         }
         if (missingNames.count) return Failure(error, 2,
-            [NSString stringWithFormat:@"Copy the missing parts and try again.\n%@",
+            [NSString stringWithFormat:PXText(@"Copy the missing parts and try again.\n%@"),
                 [missingNames componentsJoinedByString:@"\n"]]);
         NSArray *parts = _manifest[@"parts"];
         for (NSUInteger i = 0; i < parts.count; i++) {
             NSDictionary *part = parts[i]; int fd = partFDs[i].intValue;
             struct stat st;
             if (fstat(fd, &st) || (uint64_t)st.st_size != [part[@"size"] unsignedLongLongValue])
-                return Failure(error, 3, [NSString stringWithFormat:@"%@ has the wrong size. Wait for copying to finish or copy it again.", part[@"name"]]);
-            NSString *phase = [NSString stringWithFormat:@"Verifying part %lu of %lu", (unsigned long)i + 1, (unsigned long)parts.count];
+                return Failure(error, 3, [NSString stringWithFormat:PXText(@"%@ has the wrong size. Wait for copying to finish or copy it again."), part[@"name"]]);
+            NSString *phase = [NSString stringWithFormat:PXText(@"Verifying part %lu of %lu"), (unsigned long)i + 1, (unsigned long)parts.count];
             NSString *actual = [self hashFD:fd size:(uint64_t)st.st_size buffer:buffer phase:phase progress:progress error:error];
             if (!actual) return NO;
             if (![actual isEqual:part[@"sha256"]]) return Failure(error, 3,
-                [NSString stringWithFormat:@"Verification failed for %@. Copy this part again.", part[@"name"]]);
+                [NSString stringWithFormat:PXText(@"Verification failed for %@. Copy this part again."), part[@"name"]]);
         }
         for (NSDictionary *file in pending) {
             ImportProgress fileProgress = ^(NSString *name, double fraction) {
-                progress([@"Unpacking " stringByAppendingString:name], fraction);
+                progress([NSString stringWithFormat:PXText(@"Unpacking %@"), name], fraction);
             };
             NSDictionary *stamp = nil;
             if (![self extractFile:file game:game parts:partFDs buffer:buffer progress:fileProgress stamp:&stamp error:error]) return NO;
             verified[file[@"path"]] = stamp;
         }
-        BOOL ok = [self writeReceipt:game verified:verified error:error]; if (ok) progress(@"Game files ready", 1); return ok;
+        BOOL ok = [self writeReceipt:game verified:verified error:error]; if (ok) progress(PXText(@"Game files ready"), 1); return ok;
     } @finally {
         for (NSNumber *number in partFDs) close(number.intValue);
         if (game >= 0) close(game);
