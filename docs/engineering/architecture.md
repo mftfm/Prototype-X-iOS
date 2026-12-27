@@ -12,7 +12,7 @@
 
 ## Entry points and code map
 
-The source workflow calls tools/build_source_ios.py. It authenticates 157 generated source units and verifies a 53,211-function inventory. tools/prepare_source_port.py stages the SDK and Prototype sources and records the overlay hashes. CMake builds Release for arm64. PrototypeSDLMain.mm sets up Documents, UIKit import, SDL and the runtime.
+tools/ci_regenerate.py verifies the SDK and the resource part containing default.xex. tools/regenerate.py checks both configuration files, runs the translator in temporary storage and admits only the reviewed output hashes. The source workflow then calls tools/build_source_ios.py. It authenticates 157 generated source units and verifies a 53,211-function inventory. tools/prepare_source_port.py stages the SDK and Prototype sources and records the overlay hashes. CMake builds Release for arm64. PrototypeSDLMain.mm sets up Documents, UIKit import, SDL and the runtime.
 
 ## Dependencies and contracts
 
@@ -20,7 +20,7 @@ Prototype Switch 292de4b and the patched masseffect-nx SDK a85b0b4 are source co
 
 ## Data flow and trust boundaries
 
-The game directory and saves remain in the app container. Only the original resource manifest and config enter the source build alongside required runtime notices and the icon. Translation inputs stay private. tools/game_localization.py reads donor text locally and writes two loose tables to a fresh directory.
+The game directory and saves remain in the app container. Only the original resource manifest and config enter the source build alongside required runtime notices and the icon. Translation inputs stay private. The launcher persists a language choice independently of game files. The optional donor utility is outside the build and import paths. tools/ipa_artifact.py seals build output to a public recipient key.
 
 ## Design system and compatibility
 

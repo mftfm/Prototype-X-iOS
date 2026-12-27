@@ -1,6 +1,6 @@
 {
   "candidate": "Prototype X build 13 source",
-  "acceptance": "English gameplay and verified A15 and native BC rendering",
+  "acceptance": "Trilingual launcher, unchanged resources and verified A15 and native BC rendering",
   "critical": true,
   "author": "Codex",
   "required": [
@@ -15,14 +15,14 @@
       "command": "python tools/build_source_ios.py --generated work/generated --output out/source-ios",
       "exit": 1,
       "result": "fail",
-      "evidence": "Windows host lacks Xcode and no authorized translation was supplied"
+      "evidence": "Windows host lacks Xcode"
     },
     {
       "name": "regression",
       "command": "python -m unittest discover -s tests -v",
       "exit": 0,
       "result": "pass",
-      "evidence": "135 passed, 8 skipped, including private fixture and platform constraints"
+      "evidence": "142 passed, 9 skipped, including private fixture and platform constraints"
     },
     {
       "name": "review",

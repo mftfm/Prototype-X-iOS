@@ -1,33 +1,43 @@
 # Prototype X iOS
 
-Prototype X is an English-interface fork of [hyc1743/prototype-ios](https://github.com/hyc1743/prototype-ios) for iPhone and iPad. It targets iOS 26 or later. **Source only. No verified IPA or device performance results yet.**
+Prototype X is a fork maintained by MftFM of [hyc1743/prototype-ios](https://github.com/hyc1743/prototype-ios) for iPhone and iPad. It targets iOS 26 or later. **Device validation is pending.**
 
 The project builds translated PowerPC game code for ARM64, uses ReXGlue for runtime services, routes controls through SDL3 and UIKit, and renders through Vulkan and MoltenVK. The [engineering notes](docs/engineering/architecture.md) map the build and runtime paths.
 
 ## What changed
 
 - Devices without the required BC formats decode blocks in the texture upload workers. Capable devices retain compressed BC1–BC5 textures. The fallback needs more memory and still requires device testing.
-- English import, progress, retry and controller messages. No automatic Chinese text or font installation.
+- The launcher starts in English. Select Persian or Simplified Chinese before starting the game. Your choice persists across launches and affects the launcher only.
 - The new app uses `io.github.mftfm.prototypex`. Its files and saves are separate from upstream. Back up saves before testing.
 - Includes the upstream collision correction, lifecycle handling with device teardown, and scene frame timing diagnostics.
 
-## Game files and English text
+## Use your existing files
 
-Use your own compatible resource files. The app expects the 14 parts described by the [manifest](ios/resources/PrototypeData.manifest.json). Copy them to Prototype X in Files or its ResourcePacks folder. Allow another 7.3 GB to unpack. Keep the app open during import.
+Keep the original [resource release](https://github.com/hyc1743/prototype-ios/releases/tag/resources-v1) and [14-part manifest](ios/resources/PrototypeData.manifest.json). Copy all parts into Prototype X in Files or its ResourcePacks folder. Allow another 7.3 GB to unpack. Keep the app open during import. Once verification finishes, choose Start Game. No replacement translations or fonts are installed into game data. In-game dialogue and text depend on your original resources.
 
-The matching resource set has Brazilian Portuguese in the English slot. An English locale setting alone cannot restore the text. On a computer with a copy of the imported game directory, inspect it and generate replacement tables using an original English copy you own.
+## Reproduce the translation locally
+
+The [original build script](https://github.com/fungalspores/prototype-switch/blob/292de4b382dbe335011d8b4f56ec4212df5ef74c/prototype/build.sh) runs ReXGlue against a configuration and a matching Xbox 360 executable. You need your own game/default.xex, [ReXGlue 0.10.0](https://github.com/rexglue/rexglue-sdk/releases/tag/v0.10.0), and the pinned prototype_manifest.toml and overrides.toml from the checkout below. The source workflow has no dependency on the upstream archive key.
 
 ```sh
-python tools/game_localization.py --game-root game
-python tools/game_localization.py --game-root game --donor original/00art.rcf --output work/english
+python -m pip install -r requirements.txt
+git init references/prototype-switch
+git -C references/prototype-switch fetch --depth 1 https://github.com/fungalspores/prototype-switch.git 292de4b382dbe335011d8b4f56ec4212df5ef74c
+git -C references/prototype-switch checkout --detach FETCH_HEAD
+python tools/regenerate.py --game /path/to/game --rexglue /path/to/bin/rexglue --output work/generated
+python -m unittest discover -s tests -v
 ```
 
-The donor may also be an original textbible_english.p3d or .p3d.rz file. The tool checks keys and formatting tokens. Copy the two generated files from work/english/game/art/hud into the corresponding game/art/hud folder after import. Back up any existing loose files first. The tool leaves original archives intact. Loose-file priority on iOS and separate dialogue/subtitle resources still need verification.
+Use a fresh output directory. The generator verifies inputs and checks every output against ci-inputs/codegen.json. The matching executable has SHA-256 `fda520ae3721eaddede1fd773af3ad2f6099a5ae2981849fb07ed4c7a8b53afe`. The optional [0.16.1](https://github.com/rexglue/rexglue-sdk/releases/tag/v0.16.1) comparison uses --compare-latest with a separate output. It requires a runtime migration before iOS use.
 
-## Build and verification
+## Build the unsigned IPA
 
-Install requirements.txt and run `python -m unittest discover -s tests -v`. The source workflow fetches the pinned renderer before testing. On a fork with Actions enabled, pushes to main run tests. Use the manual **Build Prototype from original translated source** workflow for the Release configuration. It requires the authorized PROTOTYPE_CODEGEN_KEY Actions secret for the exact encrypted translation. Forking does not supply that input. Never commit keys, generated sources or game data.
+On Apple Silicon with Xcode 26, CMake and Ninja, run `python tools/build_source_ios.py --generated work/generated --output out/source-ios`. Sign the resulting IPA before installing. Keep private keys, game files and translation output out of source control.
 
-For a local macOS build with an already authenticated generated tree, use the renderer checkout from [.github/workflows/build-source-ios.yml](.github/workflows/build-source-ios.yml) and run `python tools/build_source_ios.py --generated /path/to/generated --output out/source-ios` with Xcode 26, CMake and Ninja. The output is unsigned and needs signing before device testing. The other IPA workflow is the legacy guest experiment.
+On GitHub Actions use [Build Prototype from original translated source](.github/workflows/build-source-ios.yml). Dispatch manually or include [build-ios] in a main branch commit on this repository. It verifies the matching resource part, extracts the executable on the runner and regenerates the sources. The public workflow uploads a build report and a sealed IPA for MftFM. Fork maintainers must set IPA_RECIPIENT to their own public key before building. Keep the matching 32-byte private key offline. After extracting the artifact locally, run the following command.
+
+```sh
+python tools/ipa_artifact.py --private-key /secure/path/ipa.key Prototype-X.ipa.sealed Prototype-X.ipa
+```
 
 See [verification](docs/engineering/verification.md), [handoff](docs/engineering/handoff.md), [upstream credits](THIRD_PARTY.md) and [license](LICENSE). Older upstream documents describe the original build and account.
