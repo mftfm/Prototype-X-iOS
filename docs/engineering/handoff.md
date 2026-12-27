@@ -24,4 +24,4 @@ The verified translation is reproducible with no upstream secret. No signed devi
 
 ## Session handoff
 
-Use the encrypted source workflow and verify the decrypted IPA against its report. Validate on A15 and a BC-capable device at matched settings. Test startup retries, import recovery, cutouts, signed normal maps, tail mips, scene transitions, controls, audio, background resume and save reload. Record memory warnings, frame-time percentiles and thermal state over sustained play.
+Run 52085673919 passed all three jobs. The locally decrypted build 13 matches its report. Sign it before installing. Validate on A15 and a BC-capable device at matched settings. Test startup retries, import recovery, cutouts, signed normal maps, tail mips, scene transitions, controls, audio, background resume and save reload. Record memory warnings, frame-time percentiles and thermal state over sustained play.

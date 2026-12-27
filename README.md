@@ -1,6 +1,6 @@
 # Prototype X iOS
 
-Prototype X is a fork maintained by MftFM of [hyc1743/prototype-ios](https://github.com/hyc1743/prototype-ios) for iPhone and iPad. It targets iOS 26 or later. **Device validation is pending.**
+Prototype X is a fork maintained by MftFM of [hyc1743/prototype-ios](https://github.com/hyc1743/prototype-ios) for iPhone and iPad. It targets iOS 26 or later. [Build 13](https://github.com/mftfm/Prototype-X-iOS/actions/runs/52085673919) produced an unsigned ARM64 IPA. **Device validation is pending.**
 
 The project builds translated PowerPC game code for ARM64, uses ReXGlue for runtime services, routes controls through SDL3 and UIKit, and renders through Vulkan and MoltenVK. The [engineering notes](docs/engineering/architecture.md) map the build and runtime paths.
 
@@ -32,7 +32,7 @@ Use a fresh output directory. The generator verifies inputs and checks every out
 
 ## Build the unsigned IPA
 
-On Apple Silicon with Xcode 26, CMake and Ninja, run `python tools/build_source_ios.py --generated work/generated --output out/source-ios`. Sign the resulting IPA before installing. Keep private keys, game files and translation output out of source control.
+On macOS with Xcode 26, CMake and Ninja, run `python tools/build_source_ios.py --generated work/generated --output out/source-ios`. Sign the resulting IPA before installing. Keep private keys, game files and translation output out of source control.
 
 On GitHub Actions use [Build Prototype from original translated source](.github/workflows/build-source-ios.yml). Dispatch manually or include [build-ios] in a main branch commit on this repository. It verifies the matching resource part, extracts the executable on the runner and regenerates the sources. The public workflow uploads a build report and a sealed IPA for MftFM. Fork maintainers must set IPA_RECIPIENT to their own public key before building. Keep the matching 32-byte private key offline. After extracting the artifact locally, run the following command.
 
