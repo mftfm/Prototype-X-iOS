@@ -1,4 +1,5 @@
 import hashlib
+import subprocess
 import json
 from pathlib import Path
 import plistlib
@@ -10,11 +11,35 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from build_source_ios import inspect_native_app, ios_device_build_version, verify_generated
+from build_source_ios import compile_release, inspect_native_app, ios_device_build_version, verify_generated
 from test_ios_build import executable, name
 
 
 class NativeSourceBuildTests(unittest.TestCase):
+    def test_build_tool_setup_uses_prebuilt_dependencies(self):
+        workflow = (ROOT / ".github/workflows/build-source-ios.yml").read_text()
+        job = workflow.split("  source-ios:", 1)[1]
+        self.assertNotIn("brew install", job)
+        self.assertNotIn("ccache --show-stats", job)
+        self.assertIn("--only-binary=:all:", job)
+        self.assertIn("cmake --version", job)
+        self.assertIn("ninja --version", job)
+
+    @patch("build_source_ios.subprocess.Popen")
+    def test_compile_progress_and_failure(self, popen):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            (path / ".ninja_log").write_text("# ninja log v5\nprivate.cpp\n")
+            proc = popen.return_value.__enter__.return_value
+            proc.wait.side_effect = [subprocess.TimeoutExpired("cmake", 60), 0, 1]
+            with patch("builtins.print") as show:
+                compile_release(path, path, {})
+                show.assert_any_call("Ninja output records: 1", flush=True)
+                self.assertNotIn("private.cpp", str(show.call_args_list))
+                with self.assertRaisesRegex(ValueError, "exited with 1"):
+                    compile_release(path, path, {})
+            self.assertTrue(popen.call_args.kwargs["stdout"].closed)
+
     def app(self, root):
         app = root / "Prototype.app"
         app.mkdir()

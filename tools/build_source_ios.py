@@ -106,6 +106,28 @@ def inspect_native_app(app, expected, nm_output, load_commands):
             "system_dynamic_dependencies": dependencies, "executable_sha256": sha256(app / "Prototype")}
 
 
+def compile_release(build_dir, logs, env):
+    # Report only counts. Keep source paths and diagnostics in the sealed log.
+    print("Compiling ARM64 iOS Release", flush=True)
+    with (logs / "compile.log").open("w", encoding="utf-8") as compile_log:
+        with subprocess.Popen(["cmake", "--build", build_dir, "--target", "prototype", "--parallel", "3"],
+                              env=env, stdout=compile_log, stderr=subprocess.STDOUT) as process:
+            while True:
+                try:
+                    code = process.wait(timeout=60)
+                    break
+                except subprocess.TimeoutExpired:
+                    history = build_dir / ".ninja_log"
+                    if history.is_file():
+                        with history.open("rb") as stream:
+                            print(f"Ninja output records: {sum(1 for line in stream if not line.startswith(b'#'))}",
+                                  flush=True)
+                    else:
+                        print("Waiting for the first Ninja output", flush=True)
+    if code:
+        raise ValueError(f"Compilation exited with {code}. See sealed compile.log")
+
+
 def build(args):
     if sys.platform != "darwin":
         raise ValueError("Native iOS compilation requires macOS with Xcode 26")
@@ -124,6 +146,7 @@ def build(args):
     sdk = run(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"])
     if int(sdk.split(".")[0]) < 26:
         raise ValueError("Xcode must include the iOS 26 SDK")
+    print("Checking MoltenVK and preparing pinned dependencies", flush=True)
     mvk = moltenvk(ROOT / ".tools/moltenvk-1.4.2")
     mvk_license = mvk.parent / "LICENSE"
     if not mvk_license.is_file():
@@ -133,6 +156,7 @@ def build(args):
     run([sys.executable, ROOT / "tools/prepare_source_port.py", "--generated", generated,
          "--prototype-root", args.prototype_root.resolve(), "--out", stage, "--fetch-dependencies"],
         env=env, log=logs / "prepare.log")
+    print("Checking resource import and controller sources", flush=True)
     run([sys.executable, ROOT / "tools/resource_import_smoke.py", "--out", logs / "resource-import"],
         env=env, log=logs / "resource-import-driver.log")
     import_report = json.loads((logs / "resource-import.json").read_text(encoding="utf8"))
@@ -166,8 +190,10 @@ def build(args):
     if shutil.which("ccache"):
         for language in ("C", "CXX", "OBJC", "OBJCXX"):
             command.append("-DCMAKE_" + language + "_COMPILER_LAUNCHER=ccache")
+    print("Configuring ARM64 iOS Release with CMake", flush=True)
     run(command, env=env, log=logs / "configure.log")
-    run(["cmake", "--build", build_dir, "--target", "prototype", "--parallel", "3"], env=env, log=logs / "compile.log")
+    compile_release(build_dir, logs, env)
+    print("Checking executable and packaging IPA", flush=True)
     applications = [p for p in stage.rglob("Prototype.app") if p.is_dir()]
     applications += [p for p in build_dir.rglob("Prototype.app") if p.is_dir() and p not in applications]
     if len(applications) != 1:

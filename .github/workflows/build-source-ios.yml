@@ -54,11 +54,6 @@ jobs:
     timeout-minutes: 120
     env:
       IPA_RECIPIENT: '5195d66b3cdd4ac45183ebb19f65034b924dad2c0559ec96fc51f7a5ba08732f'
-      CCACHE_DIR: ${{ github.workspace }}/.tools/ccache-ios
-      CCACHE_BASEDIR: ${{ github.workspace }}
-      CCACHE_COMPRESS: 'true'
-      CCACHE_MAXSIZE: 3G
-      CCACHE_SLOPPINESS: pch_defines,time_macros
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,12 +61,17 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
-      - name: Prepare Apple build tools
+      - name: Verify preinstalled Xcode, CMake and Ninja and install binary dependencies
+        timeout-minutes: 5
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-          brew install cmake ninja ccache
-          python -m pip install -r requirements.txt
+          # Intel Homebrew can build LLVM from source for optional ccache.
+          cmake --version
+          ninja --version
+          df -h .
+          python -m pip install --only-binary=:all: "$(grep '^PyNaCl==' requirements.txt)"
+          python -c "from nacl.public import SealedBox"
       # Keep objects compiled from the private translation on the runner.
       - name: Cache pinned public Git dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -84,9 +84,10 @@ jobs:
           git -C references/prototype-switch fetch --depth 1 https://github.com/fungalspores/prototype-switch.git 292de4b382dbe335011d8b4f56ec4212df5ef74c
           git -C references/prototype-switch checkout --detach FETCH_HEAD
       - name: Reproduce reviewed codegen from the matching resource set
-        run: python tools/ci_regenerate.py --output "$RUNNER_TEMP/prototype-codegen"
+        timeout-minutes: 35
+        run: python -u tools/ci_regenerate.py --output "$RUNNER_TEMP/prototype-codegen"
       - name: Compile native ARM64 guest, original renderer, SDK and UIKit importer
-        run: python tools/build_source_ios.py --generated "$RUNNER_TEMP/prototype-codegen" --output out/source-ios
+        run: python -u tools/build_source_ios.py --generated "$RUNNER_TEMP/prototype-codegen" --output out/source-ios
       - name: Seal IPA to the local recipient
         run: python tools/ipa_artifact.py --recipient "$IPA_RECIPIENT" out/source-ios/Prototype-native-development.ipa out/source-ios/Prototype-X.ipa.sealed
       - name: Upload encrypted IPA and build report
@@ -115,6 +116,3 @@ jobs:
         if: always()
         run: |
           python -c 'import os,pathlib,shutil; p=pathlib.Path(os.environ["RUNNER_TEMP"])/"prototype-codegen"; shutil.rmtree(p,ignore_errors=True)'
-      - name: Record compiler cache statistics
-        if: always()
-        run: ccache --show-stats
