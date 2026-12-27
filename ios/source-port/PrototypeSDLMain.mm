@@ -477,6 +477,8 @@ static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
             SDL_DestroyWindow(window);
             if (!ready) { SDL_Quit(); return EXIT_SUCCESS; }
 
+            NSString *art = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"dm/art"];
+            setenv("PROTOTYPE_UI_ART", art.fileSystemRepresentation, 1);
             std::vector<std::string> arguments;
             arguments.emplace_back(argc > 0 && argv && argv[0] ? argv[0] : "Prototype");
             for (int i = 1; i < argc; ++i) if (argv[i]) arguments.emplace_back(argv[i]);
@@ -492,6 +494,11 @@ static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
             const auto graphics = PrototypeGraphics(selection.UTF8String, bc);
             arguments.emplace_back("--proto_render_width=" + std::to_string(graphics.width));
             arguments.emplace_back("--proto_render_height=" + std::to_string(graphics.height));
+            if (graphics.width <= 800) {
+                arguments.emplace_back("--present_effect=bilinear");
+                arguments.emplace_back("--proto_apple_tile_batches=true");
+                if (!bc) arguments.emplace_back("--proto_apple_compact_bc1=true");
+            }
             fprintf(stderr, "[prototype-graphics] preset=%s internal=%ux%u metal_bc=%d\n",
                     selection.UTF8String, graphics.width, graphics.height, int(bc));
             std::vector<char *> pointers;

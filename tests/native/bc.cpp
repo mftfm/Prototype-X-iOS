@@ -20,6 +20,21 @@ int main() {
       }
     }
   }
+  uint8_t compact[40];
+  std::fill_n(compact, 40, 0xCC);
+  const uint8_t cutout[] = {31,0,0,248,0xC4,0xC4,0xC4,0xC4};
+  decode(Format::BC1Packed, cutout, compact, 10);
+  for (int i = 0; i < 40; i += 10) {
+    assert(compact[i] == 31 && compact[i+1] == 128);
+    assert(compact[i+2] == 0 && compact[i+3] == 252);
+    assert(compact[i+6] == 0 && compact[i+7] == 0);
+    assert(compact[i+8] == 0xCC && compact[i+9] == 0xCC);
+  }
+  AtlasBudget movie{3, 2u << 20};
+  assert(movie.take(true, 1, 1, 1280*720));
+  assert(movie.take(true, 1, 1, 640*360));
+  assert(movie.take(true, 1, 1, 640*360));
+  assert(!movie.take(true, 1, 1, 640*360));
   uint8_t pixel[4];
   packed_rgba(Packed::RGB565, 0x001f, pixel);
   assert(pixel[0] == 255 && !pixel[1] && !pixel[2] && pixel[3] == 255);

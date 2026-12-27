@@ -1,6 +1,6 @@
 {
-  "candidate": "Prototype X 1.0.0 build 13 at 1c46df6",
-  "acceptance": "Trilingual launcher, unchanged resources and verified A15 and native BC rendering",
+  "candidate": "Prototype X 1.1.1 build 15",
+  "acceptance": "Readable menus, map and HUD, normal video colors and smoother repeated gameplay without crashes on both graphics paths",
   "critical": true,
   "author": "Codex",
   "required": [
@@ -13,22 +13,21 @@
     {
       "name": "build",
       "command": "python -u tools/build_source_ios.py --generated \"$RUNNER_TEMP/prototype-codegen\" --output out/source-ios",
-      "exit": 0,
-      "result": "pass",
-      "evidence": "GitHub run 52085673919 built and inspected the ARM64 IPA. Local decryption, SHA-256, CRC and app identity passed."
+      "result": "skip",
+      "evidence": "Windows host lacks Xcode 26. Hosted build result pending."
     },
     {
       "name": "regression",
       "command": "python -m unittest discover -s tests -v",
       "exit": 0,
       "result": "pass",
-      "evidence": "153 tests. Linux passed 148 with 5 skips. Windows passed 144 with 9 skips. Mac native translations and resource import passed."
+      "evidence": "Windows passed 156 of 165 with 9 skips. Offline staging and Latin font conversion passed."
     },
     {
       "name": "review",
       "reviewer": "independent_reviewer",
       "result": "pass",
-      "evidence": "Independent build review caught log handle shadowing before dispatch. Extracted compile_release to isolate the handle and verified packaging in CI."
+      "evidence": "Independent reviewer caught mutable BC1 format selection and incorrect red expectation. Both corrected and retested."
     },
     {
       "name": "device",

@@ -13,12 +13,12 @@ def texture_source(text):
         text = text.replace(anchor, replacement, 1)
 
     edit('#include "native_textures.h"', '#include "native_textures.h"\n#include "PrototypeBC.h"')
-    edit('  kDXT3A,', '  kDXT3A,\n  kDecodeBC1, kDecodeBC2, kDecodeBC3, kDecodeBC4, kDecodeBC4S,\n'
+    edit('  kDXT3A,', '  kDXT3A,\n  kDecodeBC1, kDecodeBC1Packed, kDecodeBC2, kDecodeBC3, kDecodeBC4, kDecodeBC4S,\n'
          '  kDecodeBC5, kDecodeBC5S, kDecodeDXT3A,')
     edit('  kDXT3A,', '  kDXT3A, kExpand565, kExpand1555, kExpand4444,')
     edit('struct TextureCache::Impl {', '''struct TextureCache::Impl {
-  bool native_bc = false, pack565 = false, pack1555 = false, pack4444 = false;
-  prototype_bc::AtlasBudget atlas_budget;
+  bool native_bc = false, compact_bc1 = false, pack565 = false, pack1555 = false, pack4444 = false;
+  prototype_bc::AtlasBudget atlas_budget, mono_budget{6, 4u << 20}, movie_budget{3, 2u << 20};
   uint64_t atlas_uploads = 0, abandoned_streams = 0;''')
     anchor = '  im.upload_thread = std::thread([&im]() { im.UploadThread(); });'
     edit(anchor, '''  const auto& instance_fn = device->vulkan_instance()->functions();
@@ -33,6 +33,7 @@ def texture_source(text):
     return (props.optimalTilingFeatures & needed) == needed;
   };
   im.pack565 = usable(VK_FORMAT_R5G6B5_UNORM_PACK16);
+  im.compact_bc1 = REXCVAR_GET(proto_apple_compact_bc1);
   im.pack1555 = usable(VK_FORMAT_A1R5G5B5_UNORM_PACK16);
   im.pack4444 = usable(VK_FORMAT_B4G4R4A4_UNORM_PACK16);
   if (im.native_bc) {
@@ -74,7 +75,15 @@ def texture_source(text):
         auto codec = host_format.unorm == VK_FORMAT_BC1_RGBA_UNORM_BLOCK ? Conversion::kDecodeBC1 :
                      host_format.unorm == VK_FORMAT_BC2_UNORM_BLOCK ? Conversion::kDecodeBC2 :
                      Conversion::kDecodeBC3;
-        host_format = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_UNDEFINED, codec, swizzle, false, 4};
+        if (codec == Conversion::kDecodeBC1 && im.pack1555 && base_page && mip_page &&
+            fetch.dimension == xenos::DataDimension::k2DOrStacked && !depth_minus_1 &&
+            mip_max_level >= 3 && width_minus_1 >= 255 && height_minus_1 >= 255 &&
+            im.compact_bc1) {
+          host_format = {VK_FORMAT_A1R5G5B5_UNORM_PACK16, VK_FORMAT_UNDEFINED,
+                         Conversion::kDecodeBC1Packed, swizzle, false, 2};
+        } else {
+          host_format = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_UNDEFINED, codec, swizzle, false, 4};
+        }
         break;
       }
       case VK_FORMAT_BC4_UNORM_BLOCK:
@@ -109,7 +118,7 @@ def texture_source(text):
       break;
     }
 '''
-    for fmt in ('BC1', 'BC2', 'BC3', 'BC4', 'BC4S', 'BC5', 'BC5S', 'DXT3A'):
+    for fmt in ('BC1', 'BC1Packed', 'BC2', 'BC3', 'BC4', 'BC4S', 'BC5', 'BC5S', 'DXT3A'):
         size = 16 if fmt in ('BC2', 'BC3', 'BC5', 'BC5S') else 8
         cases += f'''    case Conversion::kDecode{fmt}: {{
       alignas(16) uint8_t block[{size}];
@@ -130,10 +139,26 @@ def texture_source(text):
       texture_conversion::ConvertTexelCTX1ToR8G8(xenos::Endian::kNone, out, block, out_row_pitch);
       break;
     }''')
+    anchor = 'REXCVAR_DEFINE_BOOL(p2_native_resolve_format_alternates,'
+    edit(anchor, '''REXCVAR_DEFINE_BOOL(proto_apple_compact_bc1, false, "Prototype",
+                    "Reduce storage for large mipmapped BC1 fallback textures")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+''' + anchor)
+    anchor = '  Impl::Checked& checked = im.checked[key_hash];'
+    edit(anchor, '''  const bool mono = base_page && !mip_max_level && layers == 1 &&
+      fetch.dimension == xenos::DataDimension::k2DOrStacked &&
+      (format == xenos::TextureFormat::k_8 || format == xenos::TextureFormat::k_8_A ||
+       format == xenos::TextureFormat::k_8_B);
+  const bool movie = mono && !fetch.tiled &&
+      ((width == 1280 && height == 720) || (width == 640 && height == 360));
+''' + anchor)
+    anchor = 'checked.base.Check(base_data, base_size, im.frame, key_hash, stats_.hash_bytes)'
+    edit(anchor, 'mono ? checked.base.CheckExact(base_data, base_size, stats_.hash_bytes) : ' + anchor)
+    edit('  const uint64_t valid_until =', '  const uint64_t valid_until = mono ? im.frame :')
     # An alpha atlas drawn once into a retained menu surface must be valid on
     # its first use. Never stall the frame on a whole scene of streamed mips.
     edit('  im.sync_bytes_left = im.sync_frame_bytes;',
-         '  im.sync_bytes_left = im.sync_frame_bytes;\n  im.atlas_budget = {};')
+         '  im.sync_bytes_left = im.sync_frame_bytes;\n  im.atlas_budget = {}; im.mono_budget = {6, 4u << 20}; im.movie_budget = {3, 2u << 20};')
     anchor = '    if (!reuse_image && !force_upload_now && total >= kStreamBytes) {'
     edit(anchor, '''    VkDeviceSize staging_offset = 0;
     uint8_t* staging = nullptr;
@@ -144,7 +169,8 @@ def texture_source(text):
           format == F::k_8_8_8_8 || format == F::k_8_8_8_8_A || format == F::k_4_4_4_4 ||
           format == F::k_1_5_5_5 || format == F::k_DXT1 || format == F::k_DXT2_3 ||
           format == F::k_DXT4_5 || format == F::k_DXT3A || format == F::k_DXT5A;
-      if (im.atlas_budget.take(alpha, level_count, layers, total)) {
+      auto& budget = movie ? im.movie_budget : mono ? im.mono_budget : im.atlas_budget;
+      if (budget.take(alpha, level_count, layers, total)) {
         staging = upload.allocate(size_t(total), 16, staging_offset);
         if (staging) {
           ++im.atlas_uploads;

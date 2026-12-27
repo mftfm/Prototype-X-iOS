@@ -31,3 +31,9 @@ The downloaded encrypted archive matched GitHub's SHA-256. After local decryptio
 ## Earlier release history and recovery
 
 python tools/build_source_ios.py --generated work/generated --output out/source-ios exited 1 on Windows because Xcode on macOS is required. Hosted Linux tests passed at 8bbff17. UIKit rendering and hardware measurements remain open. Revert the fork change to restore baseline source. Preserve separate saves before removing test installations.
+
+## Build 15
+
+Windows python -m unittest discover -s tests -v passed 156 with nine skips across 165 tests. Fixed a packed red expectation and an incomplete synthetic mount fixture. Independent review identified a texture reuse risk, so compact mode is fixed at cache initialization. Tests cover alignment, translations, canaries, font metrics and the three movie planes. The local private RCF fixture exercised build_font with the download substituted. All 531 Latin glyph records round-tripped after scaling, wide encoding and filtering invalid kerning pairs. The icon face remains unchanged.
+
+python tools/prepare_source_port.py --generated work/generated --offline --out work/fps15-final staged 157 units successfully. actionlint passed. The local build_source_ios.py attempt stopped at the macOS guard. No new IPA, UIKit rendering, GPU trace or device validation claimed. Keep the release gate blocked until signed tests cover the reported issues. Roll back to c892e2f for comparison.

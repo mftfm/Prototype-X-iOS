@@ -16,7 +16,7 @@ tools/ci_regenerate.py verifies the SDK and the resource part containing default
 
 ## Dependencies and contracts
 
-Prototype Switch 292de4b and the patched masseffect-nx SDK a85b0b4 are source contracts. Keep their patch hashes aligned. MoltenVK 1.4.2 matched the latest stable GitHub release checked during this change. The profile tag uses different generated-code transforms. They have not been qualified against this configuration.
+The FPS Profile combines Prototype Switch ea65b2e for the application, register lookup and speed transforms with 292de4b for the renderer core and SDK patch. Fetch both pinned commits. The masseffect-nx SDK stays at a85b0b4. The SDL overlay checks the two upstream UIKit files at 8bf3b72 and unregisters keyboard observers before freeing each SDL window. Pinned dependencies include MoltenVK 1.4.2.
 
 ## Data flow and trust boundaries
 
@@ -25,3 +25,11 @@ The game directory and saves remain in the app container. Only the original reso
 ## Design system and compatibility
 
 The texture cache probes compression support and optimal tiling flags at initialization. tools/apple_textures.py selects storage before staging allocation. Both workers use the existing guest layout, byte swapping and padded mip copies. Signed BC4/5 data has distinct keys. DXT3A expands to R8 with red replicated. The texture budget is a retention target, not a hard cap.
+
+Build 14 applies the selected GPU preset via ReXGlue command-line flags after launcher completion. The graphics menu stores only a validated preset. The texture layer probes actual Vulkan format support independently. It uses 16 MiB pool blocks on the decoded path and 64 MiB on the native BC path. Both paths use the FPS Profile default 64 MiB idle retention target. A separate first-draw budget allows up to two eligible single-mip alpha textures totalling at most 4 MiB per frame. Finished uploads with no subsequent use are eligible for cleanup after 60 frames.
+
+## Build 15
+
+The build verifies resource part 1 and the embedded Latin font, converts the three Latin faces to DefineFont2 and preserves the icon face. The SDK mounts dm/art/hud under the read-only game device after disk indexing when no loose hud directory exists. A successful mount alone cannot prove guest use.
+
+Low and Performance select bilinear presentation. Active passes may extend from 128 to 256 draws after 1,200 scene draws. Explicit submissions remain intact. The optional packed BC1 path requires non-native decoding, 1555 support and a single 2D layer at least 256 by 256 with at least four levels. Driver support is checked at cache initialization. Single-channel textures with one level have exact per-frame hashing and separate bounded upload budgets for movie planes and other masks.

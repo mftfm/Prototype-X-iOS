@@ -15,7 +15,7 @@ class LauncherTests(unittest.TestCase):
         self.assertIn('@"PrototypeXGraphicsProfile"', profile)
         self.assertIn('stringForKey:PXGraphicsProfileKey', profile)
         self.assertIn('saved && [GraphicsProfiles() containsObject:saved] ? saved : @"auto"', profile)
-        self.assertIn('@[@"auto", @"performance", @"balanced", @"quality"]', profile)
+        self.assertIn('@[@"auto", @"low", @"performance", @"balanced", @"quality"]', profile)
         menu = LAUNCHER.split('- (void)updateGraphicsMenu {')[1].split('- (void)languageChanged:')[0]
         self.assertIn('NSString *selected = PXGraphicsProfile();', menu)
         self.assertIn('for (NSString *profile in GraphicsProfiles())', menu)
@@ -32,7 +32,7 @@ class LauncherTests(unittest.TestCase):
         self.assertIn('[_graphics.heightAnchor constraintGreaterThanOrEqualToConstant:44]', LAUNCHER)
         language = LAUNCHER.split('- (void)updateLanguage {')[1].split('- (void)updateState')[0]
         self.assertIn('[self updateGraphicsMenu]', language)
-        for key, size in [('performance', '800 × 448'), ('balanced', '960 × 544'), ('quality', '1280 × 720')]:
+        for key, size in [('low', '640 × 352'), ('performance', '800 × 448'), ('balanced', '960 × 544'), ('quality', '1280 × 720')]:
             line, = [line for line in LAUNCHER.splitlines() if f'@"{key}": PXLocalized(' in line]
             self.assertEqual(line.count(size), 3)
             self.assertIn(r'\u2066' + size + r'\u2069', line)

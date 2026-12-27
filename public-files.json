@@ -95,6 +95,7 @@
   "tests/test_native_controls.py",
   "tests/test_nro.py",
   "tests/test_nxnative_prepare.py",
+  "tests/test_phase2.py",
   "tests/test_prepare_source_port.py",
   "tests/test_publish_resources.py",
   "tests/test_regenerate.py",
@@ -108,6 +109,7 @@
   "tools/analyze_vulkan.py",
   "tools/app_icon.py",
   "tools/apple_native_fixes.py",
+  "tools/apple_phase2.py",
   "tools/apple_platform_smoke.py",
   "tools/apple_renderer.py",
   "tools/apple_sdl.py",
@@ -120,6 +122,7 @@
   "tools/game_localization.py",
   "tools/github_cloud.py",
   "tools/ipa_artifact.py",
+  "tools/latin_font.py",
   "tools/mac_guest_smoke.py",
   "tools/mac_source_probe.py",
   "tools/memory_analysis.py",
@@ -135,5 +138,6 @@
   "tools/resource_import_smoke.py",
   "tools/rewrite_nro.py",
   "tools/seal_probe_evidence.py",
-  "tools/stage_ios.py"
+  "tools/stage_ios.py",
+  "tools/swf_font_scale.py"
 ]

@@ -1,10 +1,29 @@
 # Prototype X iOS
 
-Prototype X is a fork maintained by MftFM of [hyc1743/prototype-ios](https://github.com/hyc1743/prototype-ios) for iPhone and iPad. It targets iOS 26 or later. [Build 13](https://github.com/mftfm/Prototype-X-iOS/actions/runs/52085673919) produced an unsigned ARM64 IPA. **Device validation is pending.**
+Prototype X is a fork maintained by MftFM of [hyc1743/prototype-ios](https://github.com/hyc1743/prototype-ios) for iPhone and iPad. It targets iOS 26 or later. Prototype X 1.1.1 build 15 is a test candidate for missing text, video color and slow gameplay. **Device validation is pending.**
 
 The project builds translated PowerPC game code for ARM64, uses ReXGlue for runtime services, routes controls through SDL3 and UIKit, and renders through Vulkan and MoltenVK. The [engineering notes](docs/engineering/architecture.md) map the build and runtime paths.
 
+## Graphics settings
+
+Choose Graphics before Start Game. The selection applies immediately on launch and persists. Internal resolution controls the scene workload. The launcher stays at the device display scale.
+
+| Preset | Internal resolution | Suggested use |
+| --- | --- | --- |
+| Automatic | 800 × 448 without Metal BC support, otherwise 960 × 544 | First test |
+| Low | 640 × 352 | Lowest GPU pixel workload, softer image |
+| Performance | 800 × 448 | Reduce pixel work |
+| Balanced | 960 × 544 | Match the FPS Profile baseline |
+| Quality | 1280 × 720 | Compare sharpness and UI at the original size |
+
+The [upstream FPS Profile](https://github.com/hyc1743/prototype-ios/releases/tag/v1.1.0-fps-profile.1) contributes register dispatch, guest atomic and vector optimizations, texture pooling and GPU timing. Expect results to vary by scene and device. An update from build 13 keeps its bundle ID. Before upgrading, back up saves and use the same signing identity. If settings need migration, the previous configuration is backed up as prototype.pre-x14.toml.
+
+Low and Performance use bilinear scaling and allow larger batches during heavy render passes. Automatic applies the same changes when it picks Performance. Large mipmapped BC1 textures can use 16-bit fallback storage on supported devices without BC compression. This reduces color precision. Balanced and Quality retain the previous scaling and storage settings.
+
 ## What changed
+
+- Build 15 mounts a read-only Latin font derived during the private build from verified resource part 1. It leaves the game archive, text, controls and save locations unchanged. The mount and the first guest font open produce separate log entries.
+- Movie planes and single-channel atlases get separate first-use upload budgets. Pipeline cache checkpoints can run during busy scenes.
 
 - Devices without the required BC formats decode blocks in the texture upload workers. Capable devices retain compressed BC1–BC5 textures. The fallback needs more memory and still requires device testing.
 - The launcher starts in English. Select Persian or Simplified Chinese before starting the game. Your choice persists across launches and affects the launcher only.

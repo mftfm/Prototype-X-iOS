@@ -6,7 +6,7 @@
 // Input is one endian-correct guest block. The renderer allocates whole
 // 4x4 blocks even for tail mips, then copies only the logical image extent.
 namespace prototype_bc {
-enum class Format { BC1, BC2, BC3, BC4, BC4S, BC5, BC5S, DXT3A };
+enum class Format { BC1, BC1Packed, BC2, BC3, BC4, BC4S, BC5, BC5S, DXT3A };
 
 // Each guest swap permutes bytes within aligned words. A packed pixel can
 // occupy just half of such a word. Account for the pixel's own address and
@@ -96,7 +96,8 @@ inline void decode(Format f, const uint8_t* src, uint8_t* dst, unsigned pitch) {
       dst[(i/4)*pitch + i%4] = ((src[i/2] >> (4*(i%2))) & 15) * 17;
     return;
   }
-  const auto* color = f == Format::BC1 ? src : src+8;
+  const bool bc1 = f == Format::BC1 || f == Format::BC1Packed;
+  const auto* color = bc1 ? src : src+8;
   uint8_t palette[4][4] = {};
   unsigned words[2] = {};
   for (int i = 0; i < 2; ++i) {
@@ -107,7 +108,7 @@ inline void decode(Format f, const uint8_t* src, uint8_t* dst, unsigned pitch) {
     palette[i][2] = (b << 3) | (b >> 2);
     palette[i][3] = 255;
   }
-  bool cutout = f == Format::BC1 && words[0] <= words[1];
+  bool cutout = bc1 && words[0] <= words[1];
   for (int c = 0; c < 4; ++c) {
     int a = palette[0][c], b = palette[1][c];
     palette[2][c] = cutout ? (a+b)/2 : (2*a+b+1)/3;
@@ -115,6 +116,13 @@ inline void decode(Format f, const uint8_t* src, uint8_t* dst, unsigned pitch) {
   }
   for (unsigned y = 0; y < 4; ++y) {
     for (unsigned x = 0; x < 4; ++x) {
+      if (f == Format::BC1Packed) {
+        const auto* c = palette[(color[4+y] >> (2*x)) & 3];
+        const uint16_t packed = uint16_t((c[3] ? 0x8000 : 0) | ((c[0] >> 3) << 10) |
+                                         ((c[1] >> 3) << 5) | (c[2] >> 3));
+        std::memcpy(dst + y*pitch + x*2, &packed, 2);
+        continue;
+      }
       auto* pixel = dst + y*pitch + x*4;
       std::memcpy(pixel, palette[(color[4+y] >> (2*x)) & 3], 4);
       if (f == Format::BC2)

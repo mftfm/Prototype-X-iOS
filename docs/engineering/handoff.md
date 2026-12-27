@@ -16,12 +16,12 @@ Enable gameplay on devices missing BC compression while preserving native render
 
 ## Current state and versions
 
-Based on 0c82f8d plus selected v1.0.0 changes. Source target 1.0.0 build 13, iOS 26.0. Updated checkout, setup-python, cache and upload-artifact actions with exact stable revisions. CI targets Python 3.14 for wheel coverage. The generator and SDK remain pinned.
+Based on 0c82f8d plus selected v1.0.0 changes. Source target 1.1.1 build 15, iOS 26.0. Updated checkout, setup-python, cache and upload-artifact actions with exact stable revisions. CI targets Python 3.14 for wheel coverage. The generator and SDK remain pinned.
 
 ## Known issues and next work
 
-The verified translation is reproducible with no upstream secret. No signed device test. Never publish proprietary inputs, keys, or device logs.
+The verified translation is reproducible with no upstream secret. Build 13 reached gameplay on A15, with missing menu elements and a later crash. Build 14 reached gameplay without a crash in the reported session. Labels, the pause map and introductory video were still faulty. Gameplay was too slow even at 800 × 448. Never publish proprietary inputs, keys, or device logs.
 
 ## Session handoff
 
-Run 52085673919 passed all three jobs. The locally decrypted build 13 matches its report. Sign it before installing. Validate on A15 and a BC-capable device at matched settings. Test startup retries, import recovery, cutouts, signed normal maps, tail mips, scene transitions, controls, audio, background resume and save reload. Record memory warnings, frame-time percentiles and thermal state over sustained play.
+Test build 15 on an A15 and an iPhone 15 Pro or newer with Automatic first. Confirm the title prompt, highlighted selections, button glyphs, pause menu, HUD and save/load labels. Try keyboard dismissal, background/resume and screen lock. Reproduce the same route twice, then compare Low, Balanced and Quality. Check the intro for green frames, verify visible map tiles and compare [apple-ui] mount and guest open events. Never select an unlabeled save action. Check logs for [prototype-graphics], [apple-textures], [apple-perf], [apple-pacing], [prototype-memory] and skip_counts. Reject persistent missing labels, crashes or new visual corruption. Keep crash reports and logs local.

@@ -7,7 +7,7 @@
 static NSString *const PXGraphicsProfileKey = @"PrototypeXGraphicsProfile";
 
 static NSArray<NSString *> *GraphicsProfiles(void) {
-    return @[@"auto", @"performance", @"balanced", @"quality"];
+    return @[@"auto", @"low", @"performance", @"balanced", @"quality"];
 }
 
 NSString *PXGraphicsProfile(void) {
@@ -147,6 +147,7 @@ NSString *PrototypeLauncherCredits(void) {
     NSString *selected = PXGraphicsProfile();
     NSDictionary<NSString *, NSString *> *titles = @{
         @"auto": PXLocalized(@"Automatic", @"خودکار", @"自动"),
+        @"low": PXLocalized(@"Low · 640 × 352", @"پایین · \u2066640 × 352\u2069", @"低画质 · 640 × 352"),
         @"performance": PXLocalized(@"Performance · 800 × 448", @"عملکرد · \u2066800 × 448\u2069", @"流畅 · 800 × 448"),
         @"balanced": PXLocalized(@"Balanced · 960 × 544", @"متعادل · \u2066960 × 544\u2069", @"均衡 · 960 × 544"),
         @"quality": PXLocalized(@"Quality · 1280 × 720", @"کیفیت · \u20661280 × 720\u2069", @"高清 · 1280 × 720")

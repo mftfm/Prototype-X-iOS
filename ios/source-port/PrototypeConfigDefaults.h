@@ -52,6 +52,7 @@ struct PrototypeRenderSize { unsigned width, height; };
 constexpr PrototypeRenderSize PrototypeGraphics(std::string_view preset, bool supportsBC) {
   if (preset == "quality") return {1280, 720};
   if (preset == "balanced") return {960, 544};
+  if (preset == "low") return {640, 352};
   if (preset == "performance") return {800, 448};
   return supportsBC ? PrototypeRenderSize{960, 544} : PrototypeRenderSize{800, 448};
 }

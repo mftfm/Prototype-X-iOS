@@ -43,7 +43,9 @@ int main() {
   static_assert(PrototypeGraphics("quality", false).width == 1280);
   static_assert(PrototypeGraphics("balanced", false).width == 960);
   static_assert(PrototypeGraphics("performance", true).height == 448);
-  for (auto preset : {"auto", "quality", "balanced", "performance", "invalid"}) {
+  static_assert(PrototypeGraphics("low", false).width == 640);
+  static_assert(PrototypeGraphics("low", true).height == 352);
+  for (auto preset : {"low", "auto", "quality", "balanced", "performance", "invalid"}) {
     const auto size = PrototypeGraphics(preset, false);
     assert(size.width % 80 == 0 && size.height % 16 == 0);
   }
