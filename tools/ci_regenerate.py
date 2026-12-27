@@ -1,6 +1,7 @@
-"""Run a private build from the existing pinned resource release on Apple Silicon."""
+"""Run a private build from the existing pinned resource release on macOS."""
 import argparse
 import hashlib
+import platform
 from pathlib import Path
 import subprocess
 import sys
@@ -11,8 +12,10 @@ from mac_source_probe import download_parts
 from pack_resources import read_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
-SDK_URL = "https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.0/rexglue-sdk-0.10.0-mac-arm64.zip"
-SDK_SHA = "1192638b51a6963aa6a4f24b77ebcb90c16f7fd0b91b311e11a90100f5274326"
+SDK_HOSTS = {
+    "arm64": ("arm64", "1192638b51a6963aa6a4f24b77ebcb90c16f7fd0b91b311e11a90100f5274326"),
+    "x86_64": ("amd64", "a71b12e8c91d7f9084683166c59a176634e6adc711f2c60f80cc4a286aa13642"),
+}
 
 
 def game_input(folder, manifest):
@@ -41,10 +44,13 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
+        arch, expected = SDK_HOSTS[platform.machine()]
+        url = ("https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.0/"
+               f"rexglue-sdk-0.10.0-mac-{arch}.zip")
         sdk = folder / "sdk.zip"
         subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
-                        "--proto", "=https", "-o", str(sdk), SDK_URL], check=True)
-        if hashlib.sha256(sdk.read_bytes()).hexdigest() != SDK_SHA:
+                        "--proto", "=https", "-o", str(sdk), url], check=True)
+        if hashlib.sha256(sdk.read_bytes()).hexdigest() != expected:
             raise ValueError("ReXGlue SDK checksum mismatch")
         subprocess.run(["ditto", "-x", "-k", str(sdk), str(folder / "sdk")], check=True)
         tool, = (folder / "sdk").rglob("bin/rexglue")

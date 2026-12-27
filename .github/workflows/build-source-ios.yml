@@ -32,7 +32,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
 
   launcher:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,7 +50,7 @@ jobs:
   source-ios:
     needs: [test, launcher]
     if: github.event_name == 'workflow_dispatch' || (github.repository == 'mftfm/Prototype-X-iOS' && contains(github.event.head_commit.message, '[build-ios]'))
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 120
     env:
       IPA_RECIPIENT: '5195d66b3cdd4ac45183ebb19f65034b924dad2c0559ec96fc51f7a5ba08732f'
