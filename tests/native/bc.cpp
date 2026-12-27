@@ -4,6 +4,51 @@
 using namespace prototype_bc;
 
 int main() {
+  // The guest memory page is aligned. Validate both halves of each swapped
+  // word plus tight eight- and sixteen-byte BC destinations with canaries.
+  alignas(16) uint8_t guest[32];
+  for (unsigned i = 0; i < 32; ++i) guest[i] = uint8_t(i);
+  for (unsigned mask = 0; mask != 4; ++mask) {
+    for (unsigned bytes : {1u, 2u, 4u, 8u, 16u}) {
+      for (unsigned offset : {0u, 1u, 2u, 3u, 4u}) {
+        uint8_t scratch[24];
+        std::fill_n(scratch, 24, 0xCC);
+        copy_guest(scratch+1, guest+offset, bytes, mask);
+        for (unsigned i = 0; i < bytes; ++i)
+          assert(scratch[1+i] == guest[(offset+i) ^ mask]);
+        assert(scratch[0] == 0xCC && scratch[bytes+1] == 0xCC);
+      }
+    }
+  }
+  uint8_t pixel[4];
+  packed_rgba(Packed::RGB565, 0x001f, pixel);
+  assert(pixel[0] == 255 && !pixel[1] && !pixel[2] && pixel[3] == 255);
+  packed_rgba(Packed::RGB565, 0x07e0, pixel);
+  assert(!pixel[0] && pixel[1] == 255 && !pixel[2]);
+  packed_rgba(Packed::ARGB1555, 0xfc00, pixel);
+  assert(!pixel[0] && !pixel[1] && pixel[2] == 255 && pixel[3] == 255);
+  packed_rgba(Packed::ARGB1555, 0x7fff, pixel);
+  assert(pixel[0] == 255 && pixel[1] == 255 && pixel[2] == 255 && !pixel[3]);
+  packed_rgba(Packed::RGBA4444, 0xF321, pixel);
+  assert(pixel[0] == 17 && pixel[1] == 34 && pixel[2] == 51 && pixel[3] == 255);
+
+  AtlasBudget budget;
+  assert(!budget.take(false, 1, 1, 32));
+  assert(!budget.take(true, 2, 1, 32));
+  assert(!budget.take(true, 1, 2, 32));
+  assert(!budget.take(true, 1, 1, (4u<<20)+1));
+  assert(budget.take(true, 1, 1, 1u<<20));
+  assert(!budget.take(true, 1, 1, 4u<<20));
+  assert(budget.take(true, 1, 1, 1u<<20));
+  assert(!budget.take(true, 1, 1, 64));
+  budget = {};
+  assert(budget.take(true, 1, 1, 4u<<20));
+  assert(!budget.take(true, 1, 1, 1));
+  assert(!abandoned_stream(130, 1, false));
+  assert(!abandoned_stream(130, 70, true));
+  assert(!abandoned_stream(130, 131, true));
+  assert(abandoned_stream(130, 69, true));
+
   uint8_t block[16] = {};
   uint8_t out[80];
   std::fill_n(out, 80, 0x55);
@@ -34,4 +79,16 @@ int main() {
   assert(out[0] == 128 && out[1] == 42);
   decode(Format::BC5S, block, out, 8);
   assert(out[0] == 129 && out[1] == 42);
+
+  // A cutout atlas has transparent index 3 only in BC1. BC2 and BC3 get
+  // alpha exclusively from their own plane, even with endpoint 0 <= 1.
+  std::fill_n(block, 16, 0xff);
+  block[8] = block[9] = 0;
+  std::fill_n(out, 80, 0x55);
+  decode(Format::BC1, block+8, out, 20);
+  assert(!out[3] && !out[75] && out[76] == 0x55);
+  decode(Format::BC2, block, out, 20);
+  assert(out[3] == 255 && out[75] == 255 && out[76] == 0x55);
+  decode(Format::BC3, block, out, 20);
+  assert(out[3] == 255 && out[75] == 255 && out[76] == 0x55);
 }

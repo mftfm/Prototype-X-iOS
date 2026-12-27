@@ -32,6 +32,22 @@ class TextureTests(unittest.TestCase):
             self.assertLess(text.index("const bool signed_bc"), text.index("bool host_blocks = host_format"))
             self.assertEqual(text.count("info.format = host_format.unorm;"), 2)
             self.assertIn("signed_bc ? 0x80000000u", text)
+            self.assertIn("if (im.native_bc)", text)
+            for kind in ("565", "1555", "4444"):
+                self.assertIn(f"!im.pack{kind}", text)
+                self.assertIn(f"case Conversion::kExpand{kind}:", text)
+            self.assertNotIn("CopySwapBlock(endian, &v, in, 2);", text)
+            self.assertNotIn("CopySwapBlock(endian, block", text)
+            self.assertIn("ConvertTexelCTX1ToR8G8(xenos::Endian::kNone", text)
+            self.assertLess(text.index("if (im.atlas_budget.take"), text.index("total >= kStreamBytes"))
+            self.assertIn("if (!staging) staging = upload.allocate", text)
+            self.assertIn("im.atlas_budget = {};", text)
+            self.assertIn("prototype_bc::abandoned_stream", text)
+            self.assertIn("pending.last_used_frame = im.frame;", text)
+            self.assertIn("im.native_bc ? 64 : 16", text)
+            self.assertLess(text.index("im.reap_thread.join()"), text.index("im.pool_blocks.clear()"))
+            self.assertLess(text.index("im.textures.clear()"), text.index("im.pool_blocks.clear()"))
+            self.assertIn("[apple-textures]", text)
 
     def test_blocks(self):
         compiler = shutil.which("clang++") or shutil.which("g++") or shutil.which("cl")

@@ -4,6 +4,17 @@
 #include <stdio.h>
 #include <math.h>
 
+static NSString *const PXGraphicsProfileKey = @"PrototypeXGraphicsProfile";
+
+static NSArray<NSString *> *GraphicsProfiles(void) {
+    return @[@"auto", @"performance", @"balanced", @"quality"];
+}
+
+NSString *PXGraphicsProfile(void) {
+    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:PXGraphicsProfileKey];
+    return saved && [GraphicsProfiles() containsObject:saved] ? saved : @"auto";
+}
+
 static BOOL ImportWindowActive(UIWindow *window) {
     if (!window) return NO;
     UIWindowScene *scene = window.windowScene;
@@ -32,7 +43,7 @@ NSString *PrototypeLauncherCredits(void) {
     UILabel *_languageLabel, *_help, *_status, *_credits;
     UISegmentedControl *_language;
     UIProgressView *_progress;
-    UIButton *_action;
+    UIButton *_graphics, *_action;
     NSUInteger _partCount;
     double _storageGB;
     BOOL _running, _finished, _changedDuringImport, _needsRecheck;
@@ -61,6 +72,9 @@ NSString *PrototypeLauncherCredits(void) {
     _language = [[UISegmentedControl alloc] initWithItems:@[@"English", @"Persian", @"Chinese"]];
     _language.accessibilityIdentifier = @"launcher.language";
     [_language addTarget:self action:@selector(languageChanged:) forControlEvents:UIControlEventValueChanged];
+    _graphics = [UIButton buttonWithConfiguration:UIButtonConfiguration.tintedButtonConfiguration primaryAction:nil];
+    _graphics.accessibilityIdentifier = @"launcher.graphics";
+    _graphics.showsMenuAsPrimaryAction = YES;
     _help = LauncherLabel(UIFontTextStyleSubheadline);
     _status = LauncherLabel(UIFontTextStyleHeadline);
     _status.accessibilityIdentifier = @"launcher.status";
@@ -76,7 +90,7 @@ NSString *PrototypeLauncherCredits(void) {
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:scroll];
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:
-        @[title, _languageLabel, _language, _status, _progress, _help, _action, _credits]];
+        @[title, _languageLabel, _language, _graphics, _status, _progress, _help, _action, _credits]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 10;
     [stack setCustomSpacing:4 afterView:_languageLabel];
@@ -103,6 +117,7 @@ NSString *PrototypeLauncherCredits(void) {
         [stack.widthAnchor constraintLessThanOrEqualToConstant:560], width,
         [stack.widthAnchor constraintLessThanOrEqualToAnchor:frame.widthAnchor constant:-24],
         [_language.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [_graphics.heightAnchor constraintGreaterThanOrEqualToConstant:44],
         [_action.heightAnchor constraintGreaterThanOrEqualToConstant:44]
     ]];
     [self updateLanguage];
@@ -126,6 +141,40 @@ NSString *PrototypeLauncherCredits(void) {
 }
 - (void)activated:(NSNotification *)notification { [self startImport]; }
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+
+- (void)updateGraphicsMenu {
+    NSString *label = PXLocalized(@"Graphics", @"گرافیک", @"画质");
+    NSString *selected = PXGraphicsProfile();
+    NSDictionary<NSString *, NSString *> *titles = @{
+        @"auto": PXLocalized(@"Automatic", @"خودکار", @"自动"),
+        @"performance": PXLocalized(@"Performance · 800 × 448", @"عملکرد · \u2066800 × 448\u2069", @"流畅 · 800 × 448"),
+        @"balanced": PXLocalized(@"Balanced · 960 × 544", @"متعادل · \u2066960 × 544\u2069", @"均衡 · 960 × 544"),
+        @"quality": PXLocalized(@"Quality · 1280 × 720", @"کیفیت · \u20661280 × 720\u2069", @"高清 · 1280 × 720")
+    };
+    NSMutableArray<UIMenuElement *> *items = [NSMutableArray array];
+    __weak typeof(self) weakSelf = self;
+    for (NSString *profile in GraphicsProfiles()) {
+        UIAction *choice = [UIAction actionWithTitle:titles[profile] image:nil identifier:profile
+            handler:^(UIAction *action) {
+                [NSUserDefaults.standardUserDefaults setObject:profile forKey:PXGraphicsProfileKey];
+                [weakSelf updateGraphicsMenu];
+            }];
+        if ([profile isEqualToString:@"auto"]) {
+            choice.subtitle = PXLocalized(@"Chooses a preset for your GPU", @"انتخاب متناسب با پردازندهٔ گرافیکی", @"根据图形处理器自动选择");
+        }
+        choice.state = [selected isEqualToString:profile] ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [items addObject:choice];
+    }
+    _graphics.menu = [UIMenu menuWithTitle:label image:nil identifier:nil options:UIMenuOptionsSingleSelection children:items];
+    UIButtonConfiguration *button = _graphics.configuration;
+    button.image = [UIImage systemImageNamed:@"slider.horizontal.3"];
+    button.imagePadding = 8;
+    button.titleLineBreakMode = NSLineBreakByWordWrapping;
+    button.title = [NSString stringWithFormat:@"%@ · %@", label, titles[selected]];
+    _graphics.configuration = button;
+    _graphics.accessibilityLabel = label;
+    _graphics.accessibilityValue = titles[selected];
+}
 
 - (void)languageChanged:(UISegmentedControl *)sender {
     NSInteger index = sender.selectedSegmentIndex;
@@ -153,9 +202,10 @@ NSString *PrototypeLauncherCredits(void) {
     [_language setTitle:PXLocalized(@"Chinese", @"چینی", @"简体中文") forSegmentAtIndex:2];
     _languageLabel.text = PXLocalized(@"Launcher language", @"زبان راه‌انداز", @"启动器语言");
     _language.accessibilityLabel = _languageLabel.text;
+    [self updateGraphicsMenu];
     _progress.accessibilityLabel = PXLocalized(@"Current file progress", @"پیشرفت فایل فعلی", @"当前文件进度");
     _credits.text = PrototypeLauncherCredits();
-    for (UIView *view in @[_languageLabel, _language, _status, _progress, _help, _action, _credits])
+    for (UIView *view in @[_languageLabel, _language, _graphics, _status, _progress, _help, _action, _credits])
         view.accessibilityLanguage = language;
     NSString *device = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"iPad" : @"iPhone";
     NSString *folder = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: @"Prototype";

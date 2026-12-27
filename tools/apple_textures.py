@@ -15,25 +15,37 @@ def texture_source(text):
     edit('#include "native_textures.h"', '#include "native_textures.h"\n#include "PrototypeBC.h"')
     edit('  kDXT3A,', '  kDXT3A,\n  kDecodeBC1, kDecodeBC2, kDecodeBC3, kDecodeBC4, kDecodeBC4S,\n'
          '  kDecodeBC5, kDecodeBC5S, kDecodeDXT3A,')
-    edit('struct TextureCache::Impl {', 'struct TextureCache::Impl {\n  bool native_bc = false;')
+    edit('  kDXT3A,', '  kDXT3A, kExpand565, kExpand1555, kExpand4444,')
+    edit('struct TextureCache::Impl {', '''struct TextureCache::Impl {
+  bool native_bc = false, pack565 = false, pack1555 = false, pack4444 = false;
+  prototype_bc::AtlasBudget atlas_budget;
+  uint64_t atlas_uploads = 0, abandoned_streams = 0;''')
     anchor = '  im.upload_thread = std::thread([&im]() { im.UploadThread(); });'
     edit(anchor, '''  const auto& instance_fn = device->vulkan_instance()->functions();
   VkPhysicalDeviceFeatures available{};
   instance_fn.vkGetPhysicalDeviceFeatures(device->physical_device(), &available);
   im.native_bc = available.textureCompressionBC != VK_FALSE;
-  if (im.native_bc) {
+  auto usable = [&](VkFormat format) {
     constexpr VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
         VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    VkFormatProperties props{};
+    instance_fn.vkGetPhysicalDeviceFormatProperties(device->physical_device(), format, &props);
+    return (props.optimalTilingFeatures & needed) == needed;
+  };
+  im.pack565 = usable(VK_FORMAT_R5G6B5_UNORM_PACK16);
+  im.pack1555 = usable(VK_FORMAT_A1R5G5B5_UNORM_PACK16);
+  im.pack4444 = usable(VK_FORMAT_B4G4R4A4_UNORM_PACK16);
+  if (im.native_bc) {
     for (VkFormat bc : {VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK,
                         VK_FORMAT_BC3_UNORM_BLOCK, VK_FORMAT_BC4_UNORM_BLOCK,
                         VK_FORMAT_BC4_SNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK,
                         VK_FORMAT_BC5_SNORM_BLOCK}) {
-      VkFormatProperties props{};
-      instance_fn.vkGetPhysicalDeviceFormatProperties(device->physical_device(), bc, &props);
-      if ((props.optimalTilingFeatures & needed) != needed) im.native_bc = false;
+      if (!usable(bc)) im.native_bc = false;
     }
   }
   if (!im.native_bc) REXLOG_WARN("[native] BC textures decoded during upload");
+  REXLOG_WARN("[apple-textures] native BC={} 565={} 1555={} 4444={}",
+              im.native_bc, im.pack565, im.pack1555, im.pack4444);
 ''' + anchor)
     anchor = '  HostFormat host_format = GetHostFormat(format);'
     edit(anchor, anchor + '''
@@ -41,7 +53,16 @@ def texture_source(text):
   // sixteen. Use R8 on every device to avoid overlapping adjacent blocks.
   const bool signed_bc = !im.native_bc && is_signed &&
                          host_format.compressed && host_format.snorm != VK_FORMAT_UNDEFINED;
-  if (host_format.conversion == Conversion::kDXT3A) {
+  if (host_format.conversion == Conversion::kSwapRB565 && !im.pack565) {
+    host_format = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_UNDEFINED, Conversion::kExpand565,
+                   kSwizzleRGBB, false, 4};
+  } else if (host_format.conversion == Conversion::kSwapRB1555 && !im.pack1555) {
+    host_format = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_UNDEFINED, Conversion::kExpand1555,
+                   kSwizzleRGBA, false, 4};
+  } else if (host_format.conversion == Conversion::kRGBA4ToBGRA4 && !im.pack4444) {
+    host_format = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_UNDEFINED, Conversion::kExpand4444,
+                   kSwizzleRGBA, false, 4};
+  } else if (host_format.conversion == Conversion::kDXT3A) {
     host_format = {VK_FORMAT_R8_UNORM, VK_FORMAT_UNDEFINED, Conversion::kDecodeDXT3A,
                    kSwizzleRRRR, false, 1};
   } else if (!im.native_bc && host_format.compressed) {
@@ -76,16 +97,122 @@ def texture_source(text):
                        : (!texture->stream && frame > texture->last_used_frame &&
                           frame - texture->last_used_frame > 120))""")
     anchor = '    case Conversion::kCTX1:'
-    cases = ''
+    cases = '''    case Conversion::kExpand565:
+    case Conversion::kExpand1555:
+    case Conversion::kExpand4444: {
+      uint16_t pixel;
+      prototype_bc::copy_guest(&pixel, in, 2, SwapXor(endian));
+      using Packed = prototype_bc::Packed;
+      prototype_bc::packed_rgba(conversion == Conversion::kExpand565 ? Packed::RGB565 :
+                                conversion == Conversion::kExpand1555 ? Packed::ARGB1555 :
+                                Packed::RGBA4444, pixel, out);
+      break;
+    }
+'''
     for fmt in ('BC1', 'BC2', 'BC3', 'BC4', 'BC4S', 'BC5', 'BC5S', 'DXT3A'):
+        size = 16 if fmt in ('BC2', 'BC3', 'BC5', 'BC5S') else 8
         cases += f'''    case Conversion::kDecode{fmt}: {{
-      alignas(16) uint8_t block[16];
-      texture_conversion::CopySwapBlock(endian, block, in, guest_bytes);
+      alignas(16) uint8_t block[{size}];
+      prototype_bc::copy_guest(block, in, sizeof(block), SwapXor(endian));
       prototype_bc::decode(prototype_bc::Format::{fmt}, block, out, out_row_pitch);
       break;
     }}
 '''
     edit(anchor, cases + anchor)
+    old = 'texture_conversion::CopySwapBlock(endian, &v, in, 2);'
+    if text.count(old) != 3:
+        raise ValueError("packed texel swap anchors changed")
+    text = text.replace(old, 'prototype_bc::copy_guest(&v, in, 2, SwapXor(endian));')
+    edit('    case Conversion::kCTX1:\n      texture_conversion::ConvertTexelCTX1ToR8G8(endian, out, in, out_row_pitch);\n      break;',
+         '''    case Conversion::kCTX1: {
+      alignas(16) uint8_t block[8];
+      prototype_bc::copy_guest(block, in, sizeof(block), SwapXor(endian));
+      texture_conversion::ConvertTexelCTX1ToR8G8(xenos::Endian::kNone, out, block, out_row_pitch);
+      break;
+    }''')
+    # An alpha atlas drawn once into a retained menu surface must be valid on
+    # its first use. Never stall the frame on a whole scene of streamed mips.
+    edit('  im.sync_bytes_left = im.sync_frame_bytes;',
+         '  im.sync_bytes_left = im.sync_frame_bytes;\n  im.atlas_budget = {};')
+    anchor = '    if (!reuse_image && !force_upload_now && total >= kStreamBytes) {'
+    edit(anchor, '''    VkDeviceSize staging_offset = 0;
+    uint8_t* staging = nullptr;
+    if (!reuse_image && !force_upload_now && base_page &&
+        fetch.dimension == xenos::DataDimension::k2DOrStacked) {
+      using F = xenos::TextureFormat;
+      const bool alpha = format == F::k_8 || format == F::k_8_A || format == F::k_8_B ||
+          format == F::k_8_8_8_8 || format == F::k_8_8_8_8_A || format == F::k_4_4_4_4 ||
+          format == F::k_1_5_5_5 || format == F::k_DXT1 || format == F::k_DXT2_3 ||
+          format == F::k_DXT4_5 || format == F::k_DXT3A || format == F::k_DXT5A;
+      if (im.atlas_budget.take(alpha, level_count, layers, total)) {
+        staging = upload.allocate(size_t(total), 16, staging_offset);
+        if (staging) {
+          ++im.atlas_uploads;
+          force_upload_now = true;
+        }
+      }
+    }
+''' + anchor)
+    edit('    VkDeviceSize staging_offset = 0;\n    uint8_t* staging = upload.allocate(size_t(total), 16, staging_offset);',
+         '    if (!staging) staging = upload.allocate(size_t(total), 16, staging_offset);')
+    text = memory_source(text)
+    return text
+
+
+def memory_source(text):
+    def edit(anchor, replacement):
+        nonlocal text
+        if text.count(anchor) != 1:
+            raise ValueError("texture memory overlay anchor changed: " + anchor[:80])
+        text = text.replace(anchor, replacement, 1)
+
+    # A worker may finish after the final draw requesting its texture. Those
+    # jobs own both mapped staging and an image, but can never become normal
+    # eviction candidates until sampled again. Reap only published results.
+    edit('    StreamJob& job = *pending.stream;', '''    pending.last_used_frame = im.frame;
+    StreamJob& job = *pending.stream;''')
+    anchor = '    uint64_t payload = 0;'
+    edit(anchor, '''    for (auto it = im.textures.begin(); it != im.textures.end();) {
+      auto& entry = *it->second;
+      auto& job = entry.stream;
+      if (!job || !prototype_bc::abandoned_stream(frame, entry.last_used_frame,
+              job->done.load(std::memory_order_acquire))) {
+        ++it;
+        continue;
+      }
+      // No successful GetView ever exposed this entry to the GPU or memo.
+      // DestroyLater also releases suballocated pool ranges on the reaper.
+      im.DestroyLater(job->image, job->memory, {});
+      im.Reap([&im, completed = job]() { im.DestroyStreamJob(*completed); });
+      it = im.textures.erase(it);
+      ++im.abandoned_streams;
+    }
+''' + anchor)
+    # Avoid a 64 MiB reservation for the first small fallback allocation.
+    # Keep the upstream native path's 64 MiB pool size.
+    edit('  static constexpr VkDeviceSize kPoolBlockSize = VkDeviceSize(64) << 20;',
+         '  VkDeviceSize pool_block_size = VkDeviceSize(64) << 20;')
+    if text.count("kPoolBlockSize") != 4:
+        raise ValueError("pool allocation anchors changed")
+    text = text.replace("kPoolBlockSize", "pool_block_size")
+    anchor = '  im.upload_thread = std::thread([&im]() { im.UploadThread(); });'
+    edit(anchor, '''  im.pool_block_size = VkDeviceSize(im.native_bc ? 64 : 16) << 20;
+''' + anchor)
+    # Release the memory blocks themselves only after workers, GPU lifetime
+    # tracking and all outstanding texture handles are drained.
+    edit('  im.textures.clear();', '''  im.textures.clear();
+  for (auto& block : im.pool_blocks) {
+    if (block.memory) dfn.vkFreeMemory(d, block.memory, nullptr);
+  }
+  im.pool_blocks.clear();
+  im.pool_owned.clear();''')
+    anchor = '    last = stats_;'
+    edit(anchor, '''    REXLOG_WARN("[apple-textures] live={} payload_mib={} retained_mib={} evicted={} "
+                "atlas_uploads={} abandoned_streams={} pending={} unsupported={} streamed={}",
+                im.textures.size(), im.cached_payload_bytes >> 20,
+                REXCVAR_GET(p2_native_texture_cache_mb), im.cache_evictions,
+                im.atlas_uploads, im.abandoned_streams, stats_.pending, stats_.unsupported, stats_.streamed);
+''' + anchor)
     return text
 
 

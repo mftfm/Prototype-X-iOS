@@ -8,6 +8,8 @@
 #include <SDL3/SDL_main.h>
 
 #import <UIKit/UIKit.h>
+#import <Metal/Metal.h>
+#include "PrototypeConfigDefaults.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import "PrototypeImportViewController.h"
@@ -38,6 +40,13 @@ extern "C" void prototype_install_touch_controls(SDL_Window *) __attribute__((we
 static void ConfigureAudioTiming(void) {
     AVAudioSession *session = AVAudioSession.sharedInstance;
     NSError *error = nil;
+    if (![session setCategory:AVAudioSessionCategoryPlayback
+                          mode:AVAudioSessionModeDefault options:0 error:&error])
+        fprintf(stderr, "[prototype-source] audio category: %s\n", error.localizedDescription.UTF8String);
+    error = nil;
+    if (![session setActive:YES error:&error])
+        fprintf(stderr, "[prototype-source] audio activate: %s\n", error.localizedDescription.UTF8String);
+    error = nil;
     if (![session setPreferredSampleRate:48000 error:&error])
         fprintf(stderr, "[prototype-source] audio rate preference: %s\n", error.localizedDescription.UTF8String);
     error = nil;
@@ -366,6 +375,20 @@ static bool PrepareDocuments(NSURL **documents, NSError **error) {
         }
         if (![@"5\n" writeToURL:queryMigration atomically:YES encoding:NSUTF8StringEncoding error:error]) return false;
     }
+    // Migrate only known defaults. Keep user edits and save data intact.
+    NSURL *profileMarker = [root URLByAppendingPathComponent:@".prototype-x-v14"];
+    if (![files fileExistsAtPath:profileMarker.path]) {
+        NSString *previous = [NSString stringWithContentsOfURL:config encoding:NSUTF8StringEncoding error:error];
+        if (!previous) return false;
+        const auto next = PrototypeUpgradeFPSDefaults(previous.UTF8String);
+        NSString *updated = [NSString stringWithUTF8String:next.c_str()];
+        if (![previous isEqualToString:updated]) {
+            NSURL *backup = [root URLByAppendingPathComponent:@"prototype.pre-x14.toml"];
+            if (![files fileExistsAtPath:backup.path] && ![files copyItemAtURL:config toURL:backup error:error]) return false;
+            if (![updated writeToURL:config atomically:YES encoding:NSUTF8StringEncoding error:error]) return false;
+        }
+        if (![@"14\n" writeToURL:profileMarker atomically:YES encoding:NSUTF8StringEncoding error:error]) return false;
+    }
     fprintf(stderr, "[prototype-source] build=%s renderer=sdk-vertex-expansion audio=stereo-paced config=%s\n",
         [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] UTF8String], config.fileSystemRepresentation);
     NSString *game = [root.path stringByAppendingPathComponent:@"game"];
@@ -462,6 +485,15 @@ static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
             arguments.emplace_back("--cache_root=" + std::string(documents.fileSystemRepresentation) + "/cache");
             arguments.emplace_back("--log_file=" + std::string(documents.fileSystemRepresentation) + "/engine.log");
             arguments.emplace_back("--video_driver=uikit");
+            // Apply after the launcher returns so changes affect this launch.
+            NSString *selection = PXGraphicsProfile();
+            id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
+            const bool bc = gpu && gpu.supportsBCTextureCompression;
+            const auto graphics = PrototypeGraphics(selection.UTF8String, bc);
+            arguments.emplace_back("--proto_render_width=" + std::to_string(graphics.width));
+            arguments.emplace_back("--proto_render_height=" + std::to_string(graphics.height));
+            fprintf(stderr, "[prototype-graphics] preset=%s internal=%ux%u metal_bc=%d\n",
+                    selection.UTF8String, graphics.width, graphics.height, int(bc));
             std::vector<char *> pointers;
             for (std::string &argument : arguments) pointers.push_back(argument.data());
             pointers.push_back(nullptr);

@@ -59,6 +59,52 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
 
 
 class SourcePreparationTests(unittest.TestCase):
+    def test_speed_tools_must_match_before_executing(self):
+        from prepare_source_port import validate_speed_tools
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "guest_cas.py").write_text("raise AssertionError()\n")
+            with self.assertRaisesRegex(ValueError, "guest_cas.py"):
+                validate_speed_tools(root)
+
+    def test_texture_halfword_copy_counts_words_and_respects_guard(self):
+        from prepare_source_port import apple_texture_conversion_source
+        call = "memory::copy_and_swap_16_in_32_unaligned(output, input, length);"
+        changed = apple_texture_conversion_source(call)
+        self.assertIn("length / 4", changed)
+        with self.assertRaises(ValueError):
+            apple_texture_conversion_source(changed)
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        if not compiler:
+            self.skipTest("C++ compiler unavailable")
+        fixture = r'''
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+namespace memory {
+void copy_and_swap_16_in_32_unaligned(uint16_t* dst, const uint16_t* src, size_t count) {
+    while (count--) {
+        uint16_t low = *src++, high = *src++;
+        *dst++ = high;
+        *dst++ = low;
+    }
+}
+}
+int main() {
+    uint16_t input[16]{1,2,3,4};
+    uint16_t output[16]{0,0,0,0,0xcafe};
+    constexpr size_t length = 8;
+    CALL
+    assert(output[0]==2 && output[1]==1 && output[2]==4 && output[3]==3);
+    assert(output[4]==0xcafe);
+}
+'''.replace("CALL", changed)
+        with tempfile.TemporaryDirectory() as work:
+            cpp, binary = Path(work)/"bounds.cpp", Path(work)/"bounds.exe"
+            cpp.write_text(fixture)
+            subprocess.run([compiler, "-std=c++17", str(cpp), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
     @unittest.skipUnless(shutil.which("clang++") or shutil.which("g++"), "native C++ compiler unavailable")
     def test_preconnected_and_hotplug_snapshot_share_one_device(self):
         fixture = '''#include <vector>

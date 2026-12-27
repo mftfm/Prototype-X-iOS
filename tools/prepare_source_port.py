@@ -25,10 +25,18 @@ SDK_REPOSITORY = "https://github.com/nebadasSwifty/masseffect-nx.git"
 SDK_COMMIT = "a85b0b419ec3e332165ae1617c980bd399856a44"
 DEPENDENCY_REPOSITORY = "https://github.com/rexglue/rexglue-sdk.git"
 DEPENDENCY_COMMIT = "c94f5ebdcb3c9d1a460ca48e04f9758448f8d518"
-PROTOTYPE_COMMIT = "292de4b382dbe335011d8b4f56ec4212df5ef74c"
+PROTOTYPE_COMMIT = "ea65b2e188c62be33fe00e566288e61914e4a78e"
+PATCH_COMMIT = "292de4b382dbe335011d8b4f56ec4212df5ef74c"
 PATCH_SHA256 = "a7ac79c90273ed4b17233f8f88381183270f7f232b47aa134c651e4ae4677bcc"
 CODEGEN_PATCH_SHA256 = "f9e06d2fc0e34db6805bdd6612bc8a00d5577834fc001f822634a2076bcd04d1"
+SPEED_SHA256 = {
+    "guest_cas.py": "bea04027cd0461b01e02711ecfed813c19b02e7f26e88e256d972e458c38af25",
+    "vec_byteswap.py": "163cebd5a3ef3550ae4de3e127d8a64bc57830d49f40485426062f982a762f72",
+    "pch_neon_shuffles.py": "673ab64e199e349ab4a8b0ce5ac75ae09e37c06f208a925e58f993c8ffa45dfc",
+    "LICENSE-mgr-nx-deko": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+}
 PATCHED_SDK_INPUTS = {
+    "src/graphics/pipeline/texture/conversion.cpp": "235adeffb14d0f53fb520e876cc886aabd6de631c287bb33ce821d45c29e69df",
     "src/core/exception_handler_posix.cpp": "c615444b11c59377536e0616aff93b4500bc0052de47b74208f4d36a673b46ac",
     "src/graphics/pipeline/shader/spirv_translator.cpp": "770a6383a78ea395bcb6901281639dccb09bfe1554033689ea067be1bb6dc524",
     "src/audio/sdl/sdl_audio_driver.cpp": "1e9a0d9b459ee089bb53ff3529d0f70fde1e5659b79fbd0ae2aa759ed3610186",
@@ -459,6 +467,14 @@ def vulkan_device_lifecycle(text):
         "      device->vulkan_instance()->functions().vkGetDeviceProcAddr);\n\n  // Get the queues.\n")
 
 
+def apple_texture_conversion_source(text):
+    # CopySwapBlock receives bytes. The SDK's k16in32 helper exchanges two
+    # halfwords per iteration, so its count must be in 32-bit words.
+    return replace_once(text,
+        "memory::copy_and_swap_16_in_32_unaligned(output, input, length);",
+        "memory::copy_and_swap_16_in_32_unaligned(output, input, length / 4);")
+
+
 def overlay_sdk(sdk, diff_root):
     """Apply exact reviewed source edits and keep every before/after hash/diff."""
     records = []
@@ -521,6 +537,7 @@ endif()
 
     write("src/ui/vulkan/vulkan_instance.cpp", vulkan)
     write("src/ui/vulkan/vulkan_device.cpp", vulkan_device_lifecycle)
+    write("src/graphics/pipeline/texture/conversion.cpp", apple_texture_conversion_source)
     # Runtime SPIRV validation is optional in this SDK already. Preserve the
     # explicit false result for a static build rather than searching host SDKs
     # or pretending validation ran. Shader compilation itself remains original.
@@ -573,6 +590,36 @@ endif()
     return records
 
 
+def validate_speed_tools(root):
+    for name, digest in SPEED_SHA256.items():
+        path = root / name
+        if path.is_symlink() or not path.is_file() or source_sha(path) != digest:
+            raise ValueError(f"Unverified FPS Profile tool or license: {name}")
+
+
+def apply_speed_tools(speed_root, gen, log):
+    """Run only pinned transforms on staged copies. Keep generated paths out of CI logs."""
+    validate_speed_tools(speed_root)
+    steps = [("guest_cas.py", ["--gen", str(gen)]),
+             ("vec_byteswap.py", ["--gen", str(gen)]),
+             ("pch_neon_shuffles.py", [str(gen / "prototype_pch.h")])]
+    records = []
+    before = inventory(gen)
+    with log.open("a", encoding="utf8") as output:
+        for name, arguments in steps:
+            subprocess.run([sys.executable, "-I", str(speed_root / name), *arguments],
+                           check=True, stdout=output, stderr=subprocess.STDOUT)
+            after = inventory(gen)
+            if [x["path"] for x in before] != [x["path"] for x in after]:
+                raise ValueError(f"Unexpected file set from {name}")
+            changed = sum(a != b for a, b in zip(before, after))
+            if not changed:
+                raise ValueError(f"FPS Profile transform had no effect: {name}")
+            records.append({"tool": name, "tool_sha256": SPEED_SHA256[name], "changed_files": changed})
+            before = after
+    return records
+
+
 def prepare(args):
     out, upstream = args.out.resolve(), args.prototype_root.resolve()
     generated = args.generated.resolve()
@@ -580,12 +627,12 @@ def prepare(args):
         raise ValueError("preparation requires a fresh output separate from every input")
     if command(["git", "-C", upstream, "rev-parse", "HEAD"]) != PROTOTYPE_COMMIT:
         raise ValueError("Prototype source is not the reviewed pinned revision")
-    if command(["git", "-C", upstream, "status", "--porcelain", "--", "prototype", "patches", "LICENSE"]):
+    if command(["git", "-C", upstream, "status", "--porcelain", "--", "prototype", "patches", "tools/mgr", "LICENSE"]):
         raise ValueError("reviewed Prototype source has local modifications")
     names = generated_sources(generated)
-    patch = upstream / "patches/rexglue-sdk-masseffect-nx.patch"
+    patch_bytes = command(["git", "-C", upstream, "show", PATCH_COMMIT + ":patches/rexglue-sdk-masseffect-nx.patch"], binary=True)
     codegen_patch = upstream / "prototype/tools/prepare_proto_codegen.py"
-    if source_sha(patch) != PATCH_SHA256 or source_sha(codegen_patch) != CODEGEN_PATCH_SHA256:
+    if hashlib.sha256(patch_bytes.replace(b"\r\n", b"\n")).hexdigest() != PATCH_SHA256 or source_sha(codegen_patch) != CODEGEN_PATCH_SHA256:
         raise ValueError("Prototype compatibility patch or generated-code transform differs")
     out.mkdir(parents=True)
     logs, diffs = out / "logs", out / "overlays"
@@ -596,7 +643,7 @@ def prepare(args):
     for original, target in (("LICENSE", "LICENSE.masseffect-nx-GPL-3.0"),
                              ("THIRD_PARTY_NOTICES.md", "NOTICE.masseffect-nx.md")):
         (sdk / target).write_bytes(command(["git", "--git-dir", sdk_cache, "show", SDK_COMMIT + ":" + original], binary=True))
-    for heading in re.findall(r"^diff --git (\S+) (\S+)$", patch.read_text(encoding="utf8"), re.MULTILINE):
+    for heading in re.findall(r"^diff --git (\S+) (\S+)$", patch_bytes.decode("utf8"), re.MULTILINE):
         if any(not path.startswith(prefix) or ".." in PurePosixPath(path).parts
                for path, prefix in zip(heading, ("a/sdk/", "b/sdk/"))):
             raise ValueError("compatibility patch leaves the SDK tree")
@@ -604,16 +651,44 @@ def prepare(args):
     # discovers the parent port repository and silently skips SDK-relative
     # patch paths when invoked from a nested preparation directory.
     canonical_patch = diffs / "upstream-prototype-sdk.patch"
-    canonical_patch.write_bytes(patch.read_bytes().replace(b"\r\n", b"\n"))
+    canonical_patch.write_bytes(patch_bytes.replace(b"\r\n", b"\n"))
     apply = ["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "--git-dir", sdk_cache, "--work-tree", sdk, "apply"]
     command([*apply, "--check", "--whitespace=nowarn", "-p2", canonical_patch], cwd=sdk)
     command([*apply, "--whitespace=nowarn", "-p2", canonical_patch], cwd=sdk)
     # Hash-check overlays before dependency population, which keeps fork edits.
     overlays = overlay_sdk(sdk, diffs)
     dependencies = fetch_dependencies(args.cache.resolve(), sdk, args.offline) if args.fetch_dependencies else []
+    if args.fetch_dependencies:
+        from apple_sdl import patch_uikit
+        overlays.extend(patch_uikit(sdk, diffs))
     prototype = out / "prototype"
     prototype.mkdir()
     shutil.copytree(upstream / "prototype/src", prototype / "src")
+    # Keep the iOS-proven stable renderer core while importing upstream's
+    # generated-code speed improvements. The current header includes upstream's
+    # equivalent register-kind lookup, avoiding a branch chain per register write.
+    for relative in ("native/native_renderer.cpp", "native/p2_native_system.cpp"):
+        data = command(["git", "-C", upstream, "show", PATCH_COMMIT + ":prototype/src/" + relative], binary=True)
+        (prototype / "src" / relative).write_bytes(data)
+    native_system = prototype / "src/native/p2_native_system.cpp"
+    from apple_native_fixes import native_system_source
+    native_system.write_text(native_system_source(native_system.read_text(encoding="utf8")),
+                             encoding="utf8", newline="\n")
+    render_thread = prototype / "src/proto_render_thread.cpp"
+    if render_thread.is_file():
+        text = render_thread.read_text(encoding="utf8")
+        old = '''extern "C" void RexSwitchSetCurrentThreadPriority(int priority);
+extern "C" bool RexSwitchSetCurrentThreadMask(uint32_t mask);'''
+        new = '''#if defined(REX_PLATFORM_SWITCH) && !defined(REX_PLATFORM_IOS)
+extern "C" void RexSwitchSetCurrentThreadPriority(int priority);
+extern "C" bool RexSwitchSetCurrentThreadMask(uint32_t mask);
+#else
+static void RexSwitchSetCurrentThreadPriority(int) {}
+static bool RexSwitchSetCurrentThreadMask(uint32_t) { return false; }
+#endif'''
+        if text.count(old) != 1:
+            raise ValueError("Prototype render-thread API anchor changed")
+        render_thread.write_text(text.replace(old, new, 1), encoding="utf8", newline="\n")
     app_header = prototype / "src/prototype_app.h"
     app_before = app_header.read_text(encoding="utf8")
     app_after = replace_once(app_before, "#include <filesystem>", "#include <cstdlib>\n#include <filesystem>")
@@ -638,6 +713,9 @@ def prepare(args):
     # source and does not invoke the upstream build or the game.
     with (logs / "prepare-generated.log").open("w", encoding="utf8") as output:
         subprocess.run([sys.executable, str(codegen_patch), str(gen)], check=True, stdout=output, stderr=subprocess.STDOUT)
+    speed_root = upstream / "tools/mgr"
+    speed_records = apply_speed_tools(speed_root, gen, logs / "prepare-generated.log")
+    shutil.copyfile(speed_root / "LICENSE-mgr-nx-deko", out / "mgr-nx-deko-LICENSE")
     renderer = prototype / "src/native/native_renderer.cpp"
     renderer_before = renderer.read_bytes()
     before = renderer_before.decode("utf8").replace("\r\n", "\n")
@@ -685,10 +763,15 @@ def prepare(args):
     report = {"schema": 1, "kind": "original-source-apple-build-inputs", "compiled": False,
               "runtime_verified": False, "playable_verified": False, "contains_game_resources": False,
               "prototype_commit": PROTOTYPE_COMMIT, "sdk_repository": SDK_REPOSITORY, "sdk_commit": SDK_COMMIT,
+              "renderer_core_commit": PATCH_COMMIT,
+              "renderer_register_lookup_commit": PROTOTYPE_COMMIT,
+              "native_system_commit": PATCH_COMMIT,
+              "native_system_overlays": ["upstream-register-write-fast-path", "apple-pacing"],
               "compatibility_patch_sha256": PATCH_SHA256, "dependency_source_commit": DEPENDENCY_COMMIT,
               "dependency_pins": dependencies, "dependencies_populated": args.fetch_dependencies,
               "generated_compile_units": len(names), "generated_input_files": input_inventory,
-              "generated_prepared_files": inventory(gen), "app_source_files": inventory(prototype / "src"),
+              "generated_prepared_files": inventory(gen), "speed_patches": speed_records,
+              "app_source_files": inventory(prototype / "src"),
               "source_overlays": overlays, "cmake_sha256": sha(out / "CMakeLists.txt"),
               "ios_remaining": ["target-SDK compile/link and fiber tests", "UIKit resource importer and virtual controller",
                                 "device memory/fault/renderer/audio/save verification"],

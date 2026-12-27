@@ -492,12 +492,18 @@ namespace shaders {''')
     # Sparse, passive diagnostics survive the warn-only production setting.
     text = replace_once(text, '  stats().frame_draws = frame_draw_count;',
         '''  if (frame % 300 == 0) {
-    REXLOG_WARN("[native] frame={} draws={} skipped={} no_geometry={} translation={} pipeline={} frontbuffer={:08X} view={} age={}",
+    std::string skip_counts;
+    for (unsigned reason = 0; reason < 16; ++reason) {
+      const auto count = stats().skipped_by_reason[reason];
+      if (count) skip_counts += fmt::format(" {}={}", reason, count);
+    }
+    REXLOG_WARN("[native] frame={} draws={} skipped={} no_geometry={} translation={} pipeline={} frontbuffer={:08X} view={} age={} textures_pending={} textures_uploaded={} skip_counts=[{}]",
                 frame, frame_draw_count, stats().draws_skipped, stats().skipped_by_reason[5],
                 stats().skipped_by_reason[6], stats().skipped_by_reason[13], address,
                 source_view != VK_NULL_HANDLE,
                 source_dest && frame >= source_dest->last_written_frame
-                    ? frame - source_dest->last_written_frame : UINT64_MAX);
+                    ? frame - source_dest->last_written_frame : UINT64_MAX,
+                stats().textures_pending, stats().textures_uploaded, skip_counts);
   }
   stats().frame_draws = frame_draw_count;''')
     text = replace_once(text, '           frame_texture_ns = 0, frame_draw_count = 0, frame_stream_wait_ns = 0;',
@@ -585,11 +591,13 @@ def performance_source(text):
     text = replace_once(text, '  uint32_t submission_draws = 0;', '''  uint32_t submission_draws = 0;
   uint32_t apple_perf_count = 0;
   double apple_perf_ms = 0;
-  std::array<double, 300> apple_perf_times{};
+  std::array<double, 60> apple_perf_times{};
   uint64_t apple_perf_draws = 0, apple_perf_submits = 0;
   uint64_t apple_perf_fence = 0, apple_perf_upload = 0, apple_perf_drain = 0;
   uint64_t apple_perf_texture = 0, apple_perf_pipeline = 0;
-  uint64_t apple_perf_last_pipeline_ns = 0, apple_perf_last_submits = 0;''')
+  uint64_t apple_perf_last_pipeline_ns = 0, apple_perf_last_submits = 0;
+  uint64_t apple_perf_gpu = 0, apple_perf_gpu_samples = 0;
+  uint64_t apple_perf_last_gpu = 0, apple_perf_last_gpu_samples = 0;''')
     text = replace_once(text, '  last_swap_time = now;\n  at_last_swap = stats();', '''  if (last_swap_time.time_since_epoch().count() && frame_draw_count >= 1200) {
     const double frame_ms = std::chrono::duration<double, std::milli>(now-last_swap_time).count();
     apple_perf_times[apple_perf_count] = frame_ms;
@@ -601,27 +609,37 @@ def performance_source(text):
     apple_perf_drain += frame_drain_wait_ns;
     apple_perf_texture += frame_texture_ns;
     apple_perf_pipeline += stats().pipeline_ns - apple_perf_last_pipeline_ns;
-    if (++apple_perf_count == 300) {
-      constexpr double ns_per_frame_ms = 300000000.0;
+    // Existing nonblocking submission queries: fence wait is not GPU execution.
+    // Results can arrive several frames late; report coverage alongside time.
+    apple_perf_gpu += stats().gpu_ns - apple_perf_last_gpu;
+    apple_perf_gpu_samples += stats().gpu_submissions - apple_perf_last_gpu_samples;
+    if (++apple_perf_count == apple_perf_times.size()) {
+      constexpr double ns_per_frame_ms = 60000000.0;
       std::sort(apple_perf_times.begin(), apple_perf_times.end());
-      REXLOG_WARN("[apple-perf] 300 scene frames fps={:.2f} median_ms={:.2f} p95_ms={:.2f} p99_ms={:.2f} draws/frame={:.1f} submits/frame={:.1f} fence_ms={:.2f} upload_ms={:.2f} recorder_ms={:.2f} texture_ms={:.2f} pipeline_ms={:.2f} batch={}",
-          300000.0/apple_perf_ms, apple_perf_times[149], apple_perf_times[284], apple_perf_times[296],
-          double(apple_perf_draws)/300, double(apple_perf_submits)/300,
+      REXLOG_WARN("[apple-perf] 60 scene frames fps={:.2f} median_ms={:.2f} p95_ms={:.2f} p99_ms={:.2f} draws/frame={:.1f} submits/frame={:.1f} fence_ms={:.2f} upload_ms={:.2f} recorder_ms={:.2f} texture_ms={:.2f} pipeline_ms={:.2f} gpu_completed_ms/frame={:.2f} gpu_samples/frame={:.1f} batch={}",
+          60000.0/apple_perf_ms, (apple_perf_times[29]+apple_perf_times[30]) * 0.5,
+          apple_perf_times[56], apple_perf_times[59],
+          double(apple_perf_draws)/60, double(apple_perf_submits)/60,
           apple_perf_fence/ns_per_frame_ms, apple_perf_upload/ns_per_frame_ms,
           apple_perf_drain/ns_per_frame_ms, apple_perf_texture/ns_per_frame_ms,
-          apple_perf_pipeline/ns_per_frame_ms, REXCVAR_GET(proto_apple_draw_batch));
+          apple_perf_pipeline/ns_per_frame_ms, apple_perf_gpu/ns_per_frame_ms,
+          double(apple_perf_gpu_samples)/60, REXCVAR_GET(proto_apple_draw_batch));
       apple_perf_count = 0; apple_perf_ms = 0;
       apple_perf_draws = apple_perf_submits = apple_perf_fence = apple_perf_upload = 0;
       apple_perf_drain = apple_perf_texture = apple_perf_pipeline = 0;
+      apple_perf_gpu = apple_perf_gpu_samples = 0;
     }
   } else {
     // Menu/loading intervals must not contaminate the scene window.
     apple_perf_count = 0; apple_perf_ms = 0;
     apple_perf_draws = apple_perf_submits = apple_perf_fence = apple_perf_upload = 0;
     apple_perf_drain = apple_perf_texture = apple_perf_pipeline = 0;
+    apple_perf_gpu = apple_perf_gpu_samples = 0;
   }
   apple_perf_last_submits = stats().submissions;
   apple_perf_last_pipeline_ns = stats().pipeline_ns;
+  apple_perf_last_gpu = stats().gpu_ns;
+  apple_perf_last_gpu_samples = stats().gpu_submissions;
   last_swap_time = now;
   at_last_swap = stats();''')
     # Percentile diagnostics must survive the shipped warn-only log level.
@@ -720,3 +738,46 @@ uint64_t frames_with_data = 0;''')
   frames_with_data = 0;
   frames_of_silence = 0;''')
     return text
+
+
+def native_system_source(system_text):
+    """Port register dispatch and measure existing ring waits on the pinned core."""
+    system_text = replace_once(system_text, "  void WriteRegister(uint32_t index, uint32_t value) {", '''  void WriteRegister(uint32_t index, uint32_t value) {
+    // Upstream fast path: special MMIO handlers all live below 0x1928.
+    if (index >= 0x1928 && index < kRegisterCount) [[likely]] {
+      const uint32_t old_value = registers_[index];
+      if (old_value == value) return;
+      registers_[index] = value;
+      renderer_.RegisterWritten(index, old_value, value);
+      return;
+    }
+    WriteRegisterSlow(index, value);
+  }
+
+  void WriteRegisterSlow(uint32_t index, uint32_t value) {''')
+    system_text = replace_once(system_text, "    const RendererStats& s = renderer_.stats();\n    const uint64_t pipelines = s.pipelines_created - frame_start_pipelines_;", '''    const RendererStats& s = renderer_.stats();
+    // Reuse the existing per-frame counters; no clocks on register/draw paths.
+    // ring_idle is time awaiting commands, not necessarily idle guest CPU time.
+    struct ApplePacingWindow {
+      uint32_t count = 0;
+      double wall_ms = 0;
+      uint64_t idle_ns = 0, poll_ns = 0, hold_ns = 0;
+    };
+    static thread_local ApplePacingWindow apple_pacing;
+    if (s.frame_draws >= 1200) {
+      ++apple_pacing.count;
+      apple_pacing.wall_ms += ms;
+      apple_pacing.idle_ns += idle_ns;
+      apple_pacing.poll_ns += game_wait_ns;
+      apple_pacing.hold_ns += hold_ns;
+      if (apple_pacing.count == 60) {
+        REXLOG_WARN("[apple-pacing] scene_frames=60 frame_ms={:.2f} ring_idle_ms={:.2f} guest_poll_ms={:.2f} host_hold_ms={:.2f}",
+            apple_pacing.wall_ms / 60.0, double(apple_pacing.idle_ns) / 60000000.0,
+            double(apple_pacing.poll_ns) / 60000000.0, double(apple_pacing.hold_ns) / 60000000.0);
+        apple_pacing = {};
+      }
+    } else {
+      apple_pacing = {};
+    }
+    const uint64_t pipelines = s.pipelines_created - frame_start_pipelines_;''')
+    return system_text

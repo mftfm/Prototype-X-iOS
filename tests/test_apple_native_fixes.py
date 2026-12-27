@@ -9,10 +9,83 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from apple_native_fixes import (audio_source, renderer_source, translator_source,
                                 alias_pass_source, capture_pass_source, attachment_pass_source,
-                                constant_descriptor_source)
+                                constant_descriptor_source, native_system_source)
 
 
 class AppleNativeFixTests(unittest.TestCase):
+    def test_native_pacing_anchor_does_not_collide_with_periodic_report(self):
+        source = '''  void WriteRegister(uint32_t index, uint32_t value) {
+    if (index >= kRegisterCount) return;
+  }
+  void Report() {
+    const RendererStats& s = renderer_.stats();
+  }
+  void ReportSlowFrame() {
+    const RendererStats& s = renderer_.stats();
+    const uint64_t pipelines = s.pipelines_created - frame_start_pipelines_;
+  }
+'''
+        result = native_system_source(source)
+        self.assertEqual(result.count('const RendererStats& s = renderer_.stats();'), 2)
+        self.assertEqual(result.count('const uint64_t pipelines ='), 1)
+        self.assertIn('void WriteRegisterSlow(', result)
+        self.assertEqual(result.count('[apple-pacing]'), 1)
+        self.assertIn('scene_frames=60', result)
+        self.assertIn('apple_pacing.wall_ms / 60.0', result)
+
+    def test_all_registers_preserve_hash_generations_and_dirty_masks(self):
+        compiler = shutil.which('g++') or shutil.which('clang++')
+        if not compiler:
+            self.skipTest('C++ compiler unavailable')
+        from prepare_source_port import PATCH_COMMIT, PROTOTYPE_COMMIT
+        reference = ROOT / "references/prototype-switch"
+        if not (reference / ".git").exists():
+            self.skipTest("Both reviewed Prototype revisions needed")
+        def register_body(commit, prefix):
+            header = subprocess.check_output(["git", "-C", str(reference), "show",
+                commit + ":prototype/src/native/native_renderer.h"]).decode("utf8")
+            start = header.index(prefix)
+            end = header.index("\n  }", header.index("  void RegisterWritten(", start))
+            return header[start:end+4]
+        before = register_body(PATCH_COMMIT, "  void RegisterWritten(")
+        after = register_body(PROTOTYPE_COMMIT, "  enum RegisterKind")
+        fixture = r'''
+#include <array>
+#include <cassert>
+#include <cstdint>
+struct State {
+  uint64_t state_generation_=0, state_hash_=0, index_generation_=0;
+  uint64_t vs_float_generation_=0, ps_float_generation_=0, fetch_generation_=0;
+  uint64_t bool_loop_generation_=0;
+  uint32_t texture_fetch_dirty_=0, vertex_fetch_dirty_=0;
+  std::array<uint32_t,0x4000> state_change_counts_{};
+  static uint64_t Mix(uint32_t i,uint32_t v) {return (uint64_t(i)<<32)^uint64_t(v)*0x9e3779b9;}
+  bool operator==(const State&) const = default;
+};
+struct Before : State { BEFORE };
+struct After : State { AFTER };
+int main() {
+  Before before; After after;
+  // Includes every valid register, all range boundaries, and the fallback above 0x5000.
+  for (uint32_t pass=0;pass<3;++pass) {
+    for (uint32_t i=0;i<0x5100;++i) {
+      uint32_t old_value=i*19+pass, new_value=~old_value;
+      before.RegisterWritten(i,old_value,new_value);
+      after.RegisterWritten(i,old_value,new_value);
+      assert(static_cast<State&>(before)==static_cast<State&>(after));
+    }
+  }
+}
+'''.replace('BEFORE', before).replace('AFTER', after)
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            cpp = directory / 'registers.cpp'
+            cpp.write_text(fixture)
+            binary = directory / 'registers.exe'
+            subprocess.run([compiler, '-std=c++20', '-O2', str(cpp), '-o', str(binary)],
+                           check=True, capture_output=True)
+            subprocess.run([str(binary)], check=True, capture_output=True)
+
     def test_constant_descriptors_do_not_span_incompatible_stage_bindings(self):
         compiler = shutil.which('g++') or shutil.which('clang++')
         if not compiler:

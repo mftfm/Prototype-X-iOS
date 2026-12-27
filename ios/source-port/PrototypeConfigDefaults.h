@@ -45,3 +45,27 @@ inline std::string PrototypeMigrateFactoryValues(
   }
   return text;
 }
+
+struct PrototypeRenderSize { unsigned width, height; };
+
+// Backbuffer patches use 80x16 EDRAM tiles, independent of the UIKit viewport.
+constexpr PrototypeRenderSize PrototypeGraphics(std::string_view preset, bool supportsBC) {
+  if (preset == "quality") return {1280, 720};
+  if (preset == "balanced") return {960, 544};
+  if (preset == "performance") return {800, 448};
+  return supportsBC ? PrototypeRenderSize{960, 544} : PrototypeRenderSize{800, 448};
+}
+
+inline std::string PrototypeUpgradeFPSDefaults(const std::string& text) {
+  return PrototypeMigrateFactoryValues(text, {
+    {"p2_native_texture_pool", "64", "true"},
+    {"p2_native_texture_cache_mb", "", "64"},
+    {"proto_msr_lock_mode", "", "1"},
+    {"proto_render_width", "", "960"},
+    {"proto_render_height", "", "544"},
+    {"p2_main_thread_mask", "6", "14"},
+    {"p2_guest_core_mask", "7", "15"},
+    {"p2_audio_core_mask", "6", "8"},
+    {"proto_render_thread_priority", "", "57"},
+  });
+}

@@ -10,6 +10,33 @@ PAD = (ROOT / 'ios/source-port/PrototypeNativePad.m').read_text(encoding='utf8')
 
 
 class LauncherTests(unittest.TestCase):
+    def test_graphics_profiles_persist_without_restarting_import(self):
+        profile = LAUNCHER.split("static NSString *const PXGraphicsProfileKey")[1].split("static BOOL ImportWindowActive")[0]
+        self.assertIn('@"PrototypeXGraphicsProfile"', profile)
+        self.assertIn('stringForKey:PXGraphicsProfileKey', profile)
+        self.assertIn('saved && [GraphicsProfiles() containsObject:saved] ? saved : @"auto"', profile)
+        self.assertIn('@[@"auto", @"performance", @"balanced", @"quality"]', profile)
+        menu = LAUNCHER.split('- (void)updateGraphicsMenu {')[1].split('- (void)languageChanged:')[0]
+        self.assertIn('NSString *selected = PXGraphicsProfile();', menu)
+        self.assertIn('for (NSString *profile in GraphicsProfiles())', menu)
+        self.assertIn('setObject:profile forKey:PXGraphicsProfileKey', menu)
+        self.assertIn('[weakSelf updateGraphicsMenu]', menu)
+        self.assertNotIn('[self startImport]', menu)
+        self.assertNotIn('_ready()', menu)
+        self.assertIn('UIMenuOptionsSingleSelection', menu)
+        self.assertIn('[selected isEqualToString:profile] ? UIMenuElementStateOn', menu)
+
+    def test_graphics_menu_shows_localized_selection_and_dimensions(self):
+        self.assertIn('_graphics.showsMenuAsPrimaryAction = YES;', LAUNCHER)
+        self.assertIn('_graphics.accessibilityValue = titles[selected];', LAUNCHER)
+        self.assertIn('[_graphics.heightAnchor constraintGreaterThanOrEqualToConstant:44]', LAUNCHER)
+        language = LAUNCHER.split('- (void)updateLanguage {')[1].split('- (void)updateState')[0]
+        self.assertIn('[self updateGraphicsMenu]', language)
+        for key, size in [('performance', '800 × 448'), ('balanced', '960 × 544'), ('quality', '1280 × 720')]:
+            line, = [line for line in LAUNCHER.splitlines() if f'@"{key}": PXLocalized(' in line]
+            self.assertEqual(line.count(size), 3)
+            self.assertIn(r'\u2066' + size + r'\u2069', line)
+
     def test_explicit_launch_after_verification(self):
         action = LAUNCHER.split('- (void)performAction {')[1].split('- (void)startImport {')[0]
         self.assertIn('if (!_finished) { [self startImport]; return; }', action)

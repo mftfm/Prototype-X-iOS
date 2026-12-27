@@ -27,8 +27,8 @@ jobs:
       - name: Fetch original port source at the reviewed revision
         run: |
           git init references/prototype-switch
-          git -C references/prototype-switch fetch --depth 1 https://github.com/fungalspores/prototype-switch.git 292de4b382dbe335011d8b4f56ec4212df5ef74c
-          git -C references/prototype-switch checkout --detach FETCH_HEAD
+          git -C references/prototype-switch fetch --depth 1 https://github.com/fungalspores/prototype-switch.git 292de4b382dbe335011d8b4f56ec4212df5ef74c ea65b2e188c62be33fe00e566288e61914e4a78e
+          git -C references/prototype-switch checkout --detach ea65b2e188c62be33fe00e566288e61914e4a78e
       - run: python -m unittest discover -s tests -v
 
   launcher:
@@ -45,6 +45,7 @@ jobs:
         run: |
           xcrun --sdk iphoneos clang -target arm64-apple-ios26.0 -fobjc-arc -fblocks -fsyntax-only ios/import/*.m
           python -m unittest discover -s tests -p 'test_import_translations.py' -v
+          python -m unittest discover -s tests -p 'test_config_defaults.py' -v
           python tools/resource_import_smoke.py --out out/launcher/import
 
   source-ios:
@@ -81,8 +82,8 @@ jobs:
       - name: Fetch original port source at the reviewed revision
         run: |
           git init references/prototype-switch
-          git -C references/prototype-switch fetch --depth 1 https://github.com/fungalspores/prototype-switch.git 292de4b382dbe335011d8b4f56ec4212df5ef74c
-          git -C references/prototype-switch checkout --detach FETCH_HEAD
+          git -C references/prototype-switch fetch --depth 1 https://github.com/fungalspores/prototype-switch.git 292de4b382dbe335011d8b4f56ec4212df5ef74c ea65b2e188c62be33fe00e566288e61914e4a78e
+          git -C references/prototype-switch checkout --detach ea65b2e188c62be33fe00e566288e61914e4a78e
       - name: Reproduce reviewed codegen from the matching resource set
         timeout-minutes: 35
         run: python -u tools/ci_regenerate.py --output "$RUNNER_TEMP/prototype-codegen"
@@ -103,6 +104,9 @@ jobs:
         if: failure() && hashFiles('out/source-ios/logs/*.log') != ''
         run: |
           zip -q -j out/failure.zip out/source-ios/logs/*.log
+          if [ -f out/source-ios/staged/logs/prepare-generated.log ]; then
+            zip -q -j out/failure.zip out/source-ios/staged/logs/prepare-generated.log
+          fi
           python tools/ipa_artifact.py --recipient "$IPA_RECIPIENT" out/failure.zip out/failure.zip.sealed
       - name: Upload encrypted diagnostics
         if: failure()

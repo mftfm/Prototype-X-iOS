@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
@@ -6,6 +7,58 @@
 // 4x4 blocks even for tail mips, then copies only the logical image extent.
 namespace prototype_bc {
 enum class Format { BC1, BC2, BC3, BC4, BC4S, BC5, BC5S, DXT3A };
+
+// Each guest swap permutes bytes within aligned words. A packed pixel can
+// occupy just half of such a word. Account for the pixel's own address and
+// write precisely the requested number of bytes, including for tail mips.
+inline void copy_guest(void* destination, const uint8_t* src, size_t bytes, unsigned mask) {
+  auto* dst = static_cast<uint8_t*>(destination);
+  if (!mask) {
+    std::memcpy(dst, src, bytes);
+    return;
+  }
+  if (bytes < 4 || (reinterpret_cast<uintptr_t>(src) & 3) || (bytes & 3)) {
+    for (size_t i = 0; i != bytes; ++i)
+      dst[i] = *reinterpret_cast<const uint8_t*>((reinterpret_cast<uintptr_t>(src) + i) ^ mask);
+    return;
+  }
+  for (size_t i = 0; i < bytes; i += 4) {
+    dst[i] = src[i + mask];
+    dst[i+1] = src[i + (1 ^ mask)];
+    dst[i+2] = src[i + (2 ^ mask)];
+    dst[i+3] = src[i + (3 ^ mask)];
+  }
+}
+
+enum class Packed { RGB565, ARGB1555, RGBA4444 };
+inline void packed_rgba(Packed format, uint16_t pixel, uint8_t* dst) {
+  if (format == Packed::RGBA4444) {
+    for (unsigned c = 0; c < 4; ++c) dst[c] = ((pixel >> (4*c)) & 15) * 17;
+    return;
+  }
+  const bool rgb565 = format == Packed::RGB565;
+  auto expand5 = [](unsigned n) { return uint8_t((n << 3) | (n >> 2)); };
+  const unsigned green = (pixel >> 5) & (rgb565 ? 63 : 31);
+  dst[0] = expand5(pixel & 31);
+  dst[1] = rgb565 ? uint8_t((green << 2) | (green >> 4)) : expand5(green);
+  dst[2] = expand5((pixel >> (rgb565 ? 11 : 10)) & 31);
+  dst[3] = rgb565 || (pixel & 0x8000) ? 255 : 0;
+}
+
+struct AtlasBudget {
+  unsigned count = 2;
+  uint64_t bytes = 4u << 20;
+  bool take(bool alpha_2d, unsigned levels, unsigned layers, uint64_t size) {
+    if (!alpha_2d || levels != 1 || layers != 1 || !count || !size || size > bytes) return false;
+    --count;
+    bytes -= size;
+    return true;
+  }
+};
+
+inline bool abandoned_stream(uint64_t frame, uint64_t last_request, bool done) {
+  return done && frame > last_request && frame - last_request > 60;
+}
 
 inline void channel(const uint8_t* src, uint8_t* dst, unsigned pitch,
                     unsigned stride, bool signedValues) {
