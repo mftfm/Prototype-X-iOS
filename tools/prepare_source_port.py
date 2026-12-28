@@ -36,6 +36,8 @@ SPEED_SHA256 = {
     "LICENSE-mgr-nx-deko": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
 }
 PATCHED_SDK_INPUTS = {
+    "include/rex/graphics/pipeline/shader/spirv_translator.h": "f12a8f211d14a6bbf7ad49bbc9f8923d4cf573ea4a73346fc6fe12d500f81254",
+    "src/graphics/pipeline/shader/spirv_translator_fetch.cpp": "7093bca47d0728a1dcf7095d5aa8df43932d9e40907045508d66a6ba3f34d798",
     "src/filesystem/devices/host_path_file.cpp": "df27bb37e07b8d90f4b89ce49436d6cc8fa21b416f02e12aa93f52549e512fa1",
     "src/filesystem/devices/host_path_entry.cpp": "8a46a2716124457543549ee27bbf05ce4f6c5393739a0e7c1da71df131ab9e2e",
     "src/filesystem/devices/host_path_device.cpp": "be5ab042f925c17a6d22b60a0e98473f72c3d7d1db521c1854b3321212a2fc46",
@@ -566,6 +568,9 @@ endif()
     from apple_native_fixes import audio_source
     write("src/audio/sdl/sdl_audio_driver.cpp", audio_source)
     from apple_native_fixes import translator_source
+    import apple_shaders
+    write("include/rex/graphics/pipeline/shader/spirv_translator.h", apple_shaders.header)
+    write("src/graphics/pipeline/shader/spirv_translator_fetch.cpp", apple_shaders.fetch)
     write("src/graphics/pipeline/shader/spirv_translator.cpp", translator_source)
     from apple_native_fixes import exception_source
     write("src/core/exception_handler_posix.cpp", exception_source)
@@ -762,6 +767,8 @@ static bool RexSwitchSetCurrentThreadMask(uint32_t) { return false; }
     from apple_phase3 import tile_source
     from apple_scene import renderer as scene_renderer
     after = scene_renderer(tile_source(gpu_source(renderer_source(after))))
+    import apple_shaders
+    after = apple_shaders.renderer(after)
     shutil.copyfile(ROOT / "ios/source-port/PrototypePrimitiveIndices.h",
                     prototype / "src/native/PrototypePrimitiveIndices.h")
     renderer.write_text(after, encoding="utf8", newline="\n")

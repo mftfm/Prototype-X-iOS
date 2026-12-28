@@ -1,5 +1,5 @@
 {
-  "candidate": "Prototype X 1.2.0 build 17",
+  "candidate": "Prototype X shader source after build 17",
   "acceptance": "Readable menus, map and HUD, normal video colors and smoother repeated gameplay without crashes on both graphics paths",
   "critical": true,
   "author": "Codex",
@@ -14,25 +14,25 @@
       "name": "build",
       "command": "python -u tools/build_source_ios.py --generated \"$RUNNER_TEMP/prototype-codegen\" --output out/source-ios",
       "result": "skip",
-      "evidence": "Windows lacks Xcode 26. Hosted build pending."
+      "evidence": "Source-only request. No IPA build or Xcode validation."
     },
     {
       "name": "regression",
       "command": "python -m unittest discover -s tests -v",
       "exit": 0,
       "result": "pass",
-      "evidence": "162 passes and nine skips. Offline staging and isolated native checks passed."
+      "evidence": "164 passes, nine skips. Offline staging and isolated C++ selection and sample checks passed."
     },
     {
       "name": "review",
       "reviewer": "independent_reviewer",
-      "result": "pass",
-      "evidence": "Independent review caught an ambiguous scaled pitch. Corrected and tested the raw guest pitch."
+      "result": "skip",
+      "evidence": "Initial independent review covered shader selection. Follow-up review of descriptor reuse unavailable."
     },
     {
       "name": "device",
       "result": "skip",
-      "evidence": "No signed app or device traces for this revision"
+      "evidence": "Build 17 still lacks labels. New shader code has no on-device measurements."
     }
   ]
 }

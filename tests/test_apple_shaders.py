@@ -1,0 +1,120 @@
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import apple_shaders as shaders
+
+
+class ShaderTests(unittest.TestCase):
+    def test_unknown_sdk_rejected(self):
+        for transform in (shaders.header, shaders.fetch, shaders.renderer):
+            with self.assertRaises(ValueError):
+                transform("unreviewed")
+
+    def test_native_selection_and_view_reuse(self):
+        compiler = shutil.which("cl") or shutil.which("g++") or shutil.which("clang++")
+        if not compiler:
+            self.skipTest("C++17 compiler required")
+        code = r"""
+#include <cassert>
+#include <cstdint>
+#include <vector>
+namespace rex::graphics::ucode { enum class FetchOpcode { kTextureFetch, kGetTextureComputedLod }; }
+namespace rex::graphics::texture_util { unsigned SwizzleSigns(unsigned x) { return x; } }
+namespace xenos { enum class FetchOpDimension { k2D, k3DOrStacked }; }
+using Op = rex::graphics::ucode::FetchOpcode;
+using Dim = xenos::FetchOpDimension;
+struct SpirvShaderTranslator { struct Modification {
+""" + shaders.BITS + r"""
+    uint64_t value;
+}; };
+using Mod = SpirvShaderTranslator::Modification;
+struct Binding {
+    unsigned fetch_constant;
+    struct { Op opcode; Dim dimension; } fetch_instr;
+    bool is_signed;
+};
+struct Shader {
+    std::vector<Binding> bindings;
+    const auto& texture_bindings() const { return bindings; }
+};
+struct Registers {
+    unsigned signs[32] = {};
+    unsigned GetTextureFetch(unsigned slot) const { return signs[slot]; }
+};
+uint64_t select_slots(Shader* ps, Registers r, bool specialize_signs=true,
+                      unsigned pitch=1840, bool depth=true) {
+    struct { unsigned surface_pitch; } surface_info{pitch};
+    struct { bool z_enable, stencil_enable; } depth_control{depth,false};
+    Mod ps_mod{~Mod::kPlainMask};
+""" + shaders.SELECT + r"""
+    assert((ps_mod.value & ~Mod::kPlainMask) == ~Mod::kPlainMask);
+    return ps_mod.value & Mod::kPlainMask;
+}
+bool use_signed(uint64_t mask, unsigned stage, Binding b) {
+    struct { uint64_t plain_slots; } st{mask};
+    uint64_t tb_key = 123;
+""" + shaders.VIEWS + r"""
+    assert(tb_key == (123 ^ mask));
+    return needs_signed_view(stage,b);
+}
+bool direct(bool ps, bool texture_sign_specialization_enabled_, uint64_t mask,
+            unsigned fetch_constant_index, Binding b) {
+    namespace ucode = rex::graphics::ucode;
+    auto is_pixel_shader = [&]{ return ps; };
+    auto GetSpirvShaderModification = [&]{ return Mod{mask}; };
+    using Modification = Mod;
+    auto instr = b.fetch_instr;
+""" + shaders.PLAIN + r"""
+    return plain_sample;
+}
+int main() {
+    Registers r;
+    assert(!select_slots(nullptr,r));
+    for (unsigned slot=0; slot<32; ++slot) {
+        Binding b{slot,{Op::kTextureFetch,Dim::k2D},true};
+        Shader ps{{b,b}};
+        for (unsigned x=0; x<256; ++x) {
+            r.signs[slot] = x;
+            auto mask = select_slots(&ps,r);
+            bool fast = x == 0 && slot < 11;
+            assert(mask == (fast ? uint64_t(1) << (53+slot) : 0));
+            assert(direct(true,true,mask,slot,b) == fast);
+            assert(!direct(false,true,mask,slot,b));
+            assert(!direct(true,false,mask,slot,b));
+            assert(use_signed(mask,0,b));
+            assert(use_signed(mask,1,b) == !fast);
+        }
+        r.signs[slot] = 0;
+        assert(!select_slots(&ps,r,false));
+        assert(!select_slots(&ps,r,true,640));
+        assert(!select_slots(&ps,r,true,1840,false));
+        b.fetch_instr.opcode = Op::kGetTextureComputedLod;
+        assert(!direct(true,true,Mod::kPlainMask,slot,b));
+        b.fetch_instr = {Op::kTextureFetch,Dim::k3DOrStacked};
+        assert(!direct(true,true,Mod::kPlainMask,slot,b));
+        Shader stacked{{b}};
+        assert(!select_slots(&stacked,r));
+    }
+    Shader mixed{{{0,{Op::kTextureFetch,Dim::k2D},true},
+                  {10,{Op::kTextureFetch,Dim::k2D},true}}};
+    r.signs[0]=255;
+    assert(select_slots(&mixed,r)==Mod::PlainSlot(10));
+    r.signs[0]=0;
+    assert(select_slots(&mixed,r)==(Mod::PlainSlot(0)|Mod::PlainSlot(10)));
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "shader.cpp"
+            src.write_text(code, encoding="utf8")
+            exe = Path(tmp) / "shader.exe"
+            args = (["/nologo", "/EHsc", "/std:c++17", str(src), "/Fe:" + str(exe)]
+                    if Path(compiler).stem.lower() == "cl"
+                    else ["-std=c++17", str(src), "-o", str(exe)])
+            subprocess.run([compiler, *args], cwd=tmp, check=True)
+            subprocess.run([str(exe)], cwd=tmp, check=True)

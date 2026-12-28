@@ -59,3 +59,7 @@ GitHub check annotations showed a ten-minute timeout in run 52244793237 and no a
 ## Build 17
 
 python -m unittest discover -s tests -v with VS developer tools passed 162 with nine skips of 171. Offline preparation to work/fps17-final staged 157 units, 65 corrected cache-line clears and two ambient defaults. An additional Windows C++17 harness exercised the actual staged swizzles, sample scaling at raw pitches 920 and 1840, and conditional ambient stores. All passed. actionlint and git diff --check passed. Independent review identified a scaled-pitch ambiguity. Changed the area guard to use raw pitch, restaged and retested. The local iOS build stopped at the Xcode platform guard. Device visuals, performance and native BC regression checks remain open.
+
+## Scene shader changes after build 17
+
+Offline preparation with tools/prepare_source_port.py --generated work/generated --offline --out work/shader-final staged 157 units. The C++17 harness checks all 32 slots and 256 sign bytes, duplicated bindings, mixed slots, high bits, shader stage, LOD and state transitions. A local recording stub compiled the staged sampling branch with MSVC and checked the unsigned call, operands and generic fallback. This does not compile SPIR-V or run Metal. Independent review covered the initial specialization and identified an overbroad counter. Selection now checks the analyzed opcode and dimension. Follow-up review of view reuse was unavailable. The Windows suite excludes platform and missing fixture checks. No app build or device run was requested for these changes.

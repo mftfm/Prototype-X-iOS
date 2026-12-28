@@ -1,0 +1,147 @@
+"""Specialize plain scene textures before SPIR-V emission. Keep descriptor order."""
+from apple_phase2 import once
+
+
+BITS = """    // 0..48 guest state, 49..50 FSI, 51..52 VPOS. Pixel stage only.
+    static constexpr uint64_t PlainSlot(uint32_t slot) {
+      return slot < 11 ? (uint64_t(1) << (53 + slot)) : 0;
+    }
+    static constexpr uint64_t kPlainMask = ~uint64_t(0) << 53;
+"""
+
+
+def header(text):
+    return once(text, "    static constexpr uint32_t kVersion = 0x20261009;",
+                BITS + "    static constexpr uint32_t kVersion = 0x2026100A;")
+
+
+SELECT = """  if (specialize_signs && ps && surface_info.surface_pitch == 1840 &&
+      (depth_control.z_enable || depth_control.stencil_enable)) {
+    // Same analyzed bindings and post-swizzle byte as the draw setup cache.
+    for (const auto& b : ps->texture_bindings()) {
+      if (b.fetch_instr.opcode != rex::graphics::ucode::FetchOpcode::kTextureFetch ||
+          b.fetch_instr.dimension == xenos::FetchOpDimension::k3DOrStacked) continue;
+      const auto bit = SpirvShaderTranslator::Modification::PlainSlot(b.fetch_constant);
+      if (bit && !(ps_mod.value & bit) &&
+          rex::graphics::texture_util::SwizzleSigns(r.GetTextureFetch(b.fetch_constant)) == 0)
+        ps_mod.value |= bit;
+    }
+  }
+"""
+
+
+VIEWS = """  // Keep the descriptor layout intact. A plain pixel slot cannot consume
+  // signed texels, so reuse its unsigned view even during cache refresh.
+  auto needs_signed_view = [&](uint32_t stage, const auto& binding) {
+    return bool(binding.is_signed) &&
+        (stage != 1 || !(st.plain_slots &
+             SpirvShaderTranslator::Modification::PlainSlot(binding.fetch_constant)));
+  };
+  tb_key ^= st.plain_slots;
+"""
+
+
+def renderer(text):
+    anchor = "  TextureBindings& tb = tb_cache[tb_key];"
+    text = once(text, anchor, VIEWS + anchor)
+    for indent in (34, 37):
+        anchor = "SlotView(binding.fetch_constant, binding.dimension,\n" + " " * indent + "bool(binding.is_signed))"
+        text = once(text, anchor, anchor.replace("bool(binding.is_signed)", "needs_signed_view(stage, binding)"))
+    text = once(text, "constexpr uint32_t kPrewarmVersion = 1;",
+                "constexpr uint32_t kPrewarmVersion = 2;")
+    anchor = "  auto* vs_translation =\n      static_cast<VulkanShader::VulkanTranslation*>(vs->GetOrCreateTranslation(vs_mod.value));"
+    text = once(text, anchor, SELECT + anchor)
+    text = once(text, "  struct DrawSetup {", """  uint32_t plain_draws = 0, scene_ps_draws = 0;
+  std::unordered_set<uint64_t> ui_signatures;
+  struct DrawSetup {
+    uint64_t plain_slots = 0;""")
+    anchor = "  key.ps_modification = ps ? ps_mod.value : 0;"
+    text = once(text, anchor, anchor + """
+  st.plain_slots = key.ps_modification & SpirvShaderTranslator::Modification::kPlainMask;""")
+    anchor = "  if (!BeginPass(targets, nullptr, 0, area_limit)) return skip(14);"
+    text = once(text, anchor, anchor + """
+  if (st.ps && targets.depth && r.Get<reg::RB_SURFACE_INFO>().surface_pitch == 1840) {
+    ++scene_ps_draws;
+    plain_draws += st.plain_slots != 0;
+  }
+  // Sample overlay inputs once per distinct shader/slot/format. No image
+  // readbacks, register writes or extra descriptor lookups.
+  if (!targets.depth && st.ps && targets.color[0] && ui_signatures.size() < 48) {
+    const auto hash = st.ps->ucode_data_hash();
+    for (const auto& b : st.ps->texture_bindings()) {
+      const auto f = r.GetTextureFetch(b.fetch_constant);
+      const uint32_t format = uint32_t(f.format);
+      const uint32_t swizzle = uint32_t(f.swizzle);
+      const auto id = hash ^ Renderer::Mix(0x11000 + b.fetch_constant,
+                                          format | (swizzle << 8));
+      if (ui_signatures.size() >= 48 || !ui_signatures.insert(id).second) continue;
+      REXLOG_WARN("[apple-overlay] ps={:016X} pitch={} t{} fmt={} {}x{} swizzle={:03X} "
+                  "mask={:X} blend={:08X} scissor={}x{}", hash,
+                  uint32_t(r.Get<reg::RB_SURFACE_INFO>().surface_pitch), b.fetch_constant,
+                  format, f.size_2d.width + 1, f.size_2d.height + 1, swizzle,
+                  r[rex::graphics::XE_GPU_REG_RB_COLOR_MASK],
+                  r.Get<reg::RB_BLENDCONTROL>(reg::RB_BLENDCONTROL::rt_register_indices[0]).value,
+                  st.scissor.extent[0], st.scissor.extent[1]);
+    }
+  }""")
+    anchor = "      narrow_passes = reduced_samples = 0;"
+    return once(text, anchor, anchor + """
+      REXLOG_WARN("[apple-shader] sign_specialization={} plain_variant_draws={} scene_ps_draws={}",
+                  specialize_signs, plain_draws, scene_ps_draws);
+      plain_draws = scene_ps_draws = 0;""")
+
+
+PLAIN = """    const bool plain_sample = is_pixel_shader() && texture_sign_specialization_enabled_ &&
+          instr.dimension != xenos::FetchOpDimension::k3DOrStacked &&
+          instr.opcode == ucode::FetchOpcode::kTextureFetch &&
+          (GetSpirvShaderModification().value & Modification::PlainSlot(fetch_constant_index));
+"""
+
+
+def fetch(text):
+    anchor = "    uint32_t fetch_constant_word_0_index = 6 * fetch_constant_index;\n"
+    text = once(text, anchor, anchor + PLAIN)
+    anchor = """      image_2d_array_or_cube_signed =
+          builder_->createLoad(image_2d_array_or_cube_signed_binding.variable, spv::NoPrecision);"""
+    text = once(text, anchor, """      if (!plain_sample) {
+        image_2d_array_or_cube_signed =
+            builder_->createLoad(image_2d_array_or_cube_signed_binding.variable, spv::NoPrecision);
+      }""")
+    anchor = """      // Sampling and conversion code below stays unchanged; native supplies exact words.
+      spv::Id swizzled_signs_word;
+      if (texture_sign_specialization_enabled_) {"""
+    text = once(text, anchor, """      // Plain fetches do not need a sign word, even if adjacent slots do.
+      spv::Id swizzled_signs_word = spv::NoResult;
+      if (!plain_sample && texture_sign_specialization_enabled_) {""")
+    anchor = "        swizzled_signs_word = spec;\n      } else {"
+    text = once(text, anchor, anchor.replace("else {", "else if (!plain_sample) {"))
+    anchor = """            builder_->makeUintConstant(uint32_t(xenos::TextureSign::kSigned));
+        {"""
+    text = once(text, anchor, anchor[:-1] + "if (!plain_sample) {")
+    text = once(text, "        spv::Id is_any_unsigned =\n",
+                "        spv::Id is_any_unsigned = plain_sample ? spv::NoResult :\n")
+    # Keep both descriptors declared for shared layout compatibility. Emit
+    # only the actual sample, in the consuming block, with the original LOD.
+    anchor = """          SampleTexture(texture_parameters, image_operands_mask, image_2d_array_or_cube_unsigned,
+                        image_2d_array_or_cube_signed, sampler, is_any_unsigned, is_any_signed,
+                        sample_result_unsigned, sample_result_signed);"""
+    text = once(text, anchor, """          if (plain_sample) {
+            const auto image = image_2d_array_or_cube_unsigned;
+            texture_parameters.sampler = builder_->createBinOp(
+                spv::OpSampledImage, builder_->makeSampledImageType(builder_->getTypeId(image)),
+                image, sampler);
+            sample_result_unsigned = builder_->createTextureCall(
+                spv::NoPrecision, type_float4_, false, false, false, false, false,
+                texture_parameters, image_operands_mask);
+            sample_result_signed = const_float4_0_;
+          } else {
+""" + "\n".join("  " + line for line in anchor.splitlines()) + """
+          }""")
+    anchor = "              spv::Id swizzle_sample_result = builder_->createTriOp("
+    text = once(text, anchor, anchor.replace("= builder_", "= plain_sample ? sample_result_unsigned :\n                  builder_"))
+    anchor = "                    : result[result_component_index];"
+    return once(text, anchor, anchor + """
+            if (plain_sample) {
+              result[result_component_index] = sample_result_component_unsigned;
+              continue;
+            }""")
