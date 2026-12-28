@@ -14,20 +14,20 @@
       "name": "build",
       "command": "python -u tools/build_source_ios.py --generated \"$RUNNER_TEMP/prototype-codegen\" --output out/source-ios",
       "result": "skip",
-      "evidence": "Windows host lacks Xcode 26. Hosted build result pending."
+      "evidence": "Run 52244793237 stopped at launcher checkout. Replacement macOS compilation pending."
     },
     {
       "name": "regression",
       "command": "python -m unittest discover -s tests -v",
       "exit": 0,
       "result": "pass",
-      "evidence": "Windows passed 158 of 167 with nine skips. Offline staging and full-archive C++ read simulation passed."
+      "evidence": "159 Windows passes, 9 skips. Offline staging, actionlint, both menu tables and complete archive readback passed."
     },
     {
       "name": "review",
       "reviewer": "independent_reviewer",
       "result": "pass",
-      "evidence": "Independent reviewer flagged stale font state on retry. Added a live enablement guard and reran staging and regression tests."
+      "evidence": "Independent reviewer reproduced the corrected font output and table coverage and found no blocking issue."
     },
     {
       "name": "device",

@@ -32,10 +32,18 @@ jobs:
       - run: python -m unittest discover -s tests -v
 
   launcher:
-    runs-on: macos-26-intel
-    timeout-minutes: 10
+    # Run the lightweight launcher checks on Apple silicon. Keep the larger
+    # memory budget of the Intel runner for the translated C++ compilation.
+    runs-on: macos-26
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: launcher_checkout
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - if: steps.launcher_checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

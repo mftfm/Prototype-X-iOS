@@ -34,12 +34,20 @@ python tools/build_source_ios.py --generated work/generated --output out/source-
 
 ## Build 15
 
-Windows python -m unittest discover -s tests -v passed 156 with nine skips across 165 tests. Fixed a packed red expectation and an incomplete synthetic mount fixture. Independent review identified a texture reuse risk, so compact mode is fixed at cache initialization. Tests cover alignment, translations, canaries, font metrics and the three movie planes. The local private RCF fixture exercised build_font with the download substituted. All 531 Latin glyph records round-tripped after scaling, wide encoding and filtering invalid kerning pairs. The icon face remains unchanged.
+Windows python -m unittest discover -s tests -v passed 156 with nine skips across 165 tests. Fixed a packed red expectation and an incomplete synthetic mount fixture. Independent review identified a texture reuse risk, so compact mode is fixed at cache initialization. Tests cover alignment, translations, canaries, font metrics and the three movie planes. The local private RCF fixture exercised build_font with the download substituted. All 531 Latin glyph records round-tripped after scaling, wide encoding and filtering invalid kerning pairs. The digital face remains unchanged.
 
 python tools/prepare_source_port.py --generated work/generated --offline --out work/fps15-final staged 157 units successfully. actionlint passed. The local build_source_ios.py attempt stopped at the macOS guard. No new IPA, UIKit rendering, GPU trace or device validation claimed. Keep the release gate blocked until signed tests cover the reported issues. Roll back to c892e2f for comparison.
 
 ## Build 16
 
-Windows VS developer environment, python -m unittest discover -s tests -v passed 158 with nine skips of 167. Native read tests cover 1, 2048, 65536 and 131072 byte chunks, sentinels, truncated input and split size fields. A separate local C++ harness applied the exact helper to the original archive in 64 KiB reads. The result matched the independently constructed view and parsed 531 Latin glyph records and 16 original icons. The original archive hash matched its manifest. Temporary fixtures were removed.
+Windows VS developer environment, python -m unittest discover -s tests -v passed 158 with nine skips of 167. Native read tests cover 1, 2048, 65536 and 131072 byte chunks, sentinels, truncated input and split size fields. A separate local C++ harness applied the exact helper to the original archive in 64 KiB reads. The result matched the independently constructed view and parsed 531 Latin glyph records and 16 digital-font records. The original archive hash matched its manifest. Temporary fixtures were removed.
 
 python tools/prepare_source_port.py --generated work/generated --offline --out work/fps16-final staged 157 units. actionlint passed. The local build stopped at the Xcode platform guard. Independent review identified stale enabled state on retry. The read path now checks current enablement before using cached bytes. Actual guest rendering, GPU benefit, signed installation and the Apple build remain unverified. Compare against build 15 at 457cb4d.
+
+## Build 16 retry
+
+GitHub run 52244793237 passed Linux tests and stopped during launcher checkout. The job log was unavailable. The launcher now uses macos-26, a 25-minute limit and a second pinned checkout on failure. The larger Intel runner remains for compilation. actionlint passed.
+
+The 16 records in PrototypeDigital were previously misidentified as button icons. The 17 symbol entries plus the embedded pause character use the body and title fonts. The new conversion reuses the body outlines at the subtitle controller positions. Both verified text tables have 2,951 entries and cover 130 distinct non-whitespace characters each. All three converted faces passed outline checks and all controller advances were positive. The 101,857-byte font passed the full local C++ archive readback in 64 KiB chunks. Non-font data matched the original. No new physical-device results.
+
+Windows python -m unittest discover -s tests -v passed 159 with nine skips of 168. Offline staging to work/fps16-icons succeeded for 157 units. Independent review reproduced the conversion and coverage. The supplemental icon budget allows four uploads totaling at most 2 MiB per frame. Other eligible textures may consume the budget first.

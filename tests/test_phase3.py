@@ -31,18 +31,18 @@ class PhaseThree(unittest.TestCase):
 #include <vector>
 """ + ARCHIVE_VIEW + """
 int main() {
-  std::vector<uint8_t> font(97575), buf(97579, 0xCC);
+  std::vector<uint8_t> font(101857), buf(101861, 0xCC);
   for (size_t i = 0; i < font.size(); ++i) font[i] = uint8_t(i*17);
   for (size_t i = 0; i < 4; ++i)
     assert(PXFontView(buf.data()+i+1, 6944+i, 1, font) == 1);
   assert(buf[0] == 0xCC && buf[5] == 0xCC);
-  assert(buf[1] == 0 && buf[2] == 1 && buf[3] == 0x7d && buf[4] == 0x27);
+  assert(buf[1] == 0 && buf[2] == 1 && buf[3] == 0x8d && buf[4] == 0xe1);
   for (size_t step : {1u, 2048u, 65536u, 131072u}) {
     std::fill(buf.begin(), buf.end(), 0xCC);
     for (size_t i = 0; i < buf.size(); i += step)
       PXFontView(buf.data()+i, 34228222+i, std::min(step, buf.size()-i), font);
     assert(std::equal(font.begin(), font.end(), buf.begin()+2));
-    assert(buf.front() == 0xCC && buf[1] == 0xCC && buf[97577] == 0xCC && buf.back() == 0xCC);
+    assert(buf.front() == 0xCC && buf[1] == 0xCC && buf[101859] == 0xCC && buf.back() == 0xCC);
   }
   assert(!PXFontView(buf.data(), SIZE_MAX, 8, font));
   assert(!PXFontView(buf.data(), 34228224, 0, font));

@@ -19,6 +19,7 @@ def texture_source(text):
     edit('struct TextureCache::Impl {', '''struct TextureCache::Impl {
   bool native_bc = false, compact_bc1 = false, pack565 = false, pack1555 = false, pack4444 = false;
   prototype_bc::AtlasBudget atlas_budget, mono_budget{6, 4u << 20}, movie_budget{3, 2u << 20};
+  prototype_bc::AtlasBudget icon_budget{4, 2u << 20};
   uint64_t atlas_uploads = 0, abandoned_streams = 0;''')
     anchor = '  im.upload_thread = std::thread([&im]() { im.UploadThread(); });'
     edit(anchor, '''  const auto& instance_fn = device->vulkan_instance()->functions();
@@ -158,19 +159,22 @@ def texture_source(text):
     # An alpha atlas drawn once into a retained menu surface must be valid on
     # its first use. Never stall the frame on a whole scene of streamed mips.
     edit('  im.sync_bytes_left = im.sync_frame_bytes;',
-         '  im.sync_bytes_left = im.sync_frame_bytes;\n  im.atlas_budget = {}; im.mono_budget = {6, 4u << 20}; im.movie_budget = {3, 2u << 20};')
+         '  im.sync_bytes_left = im.sync_frame_bytes;\n  im.atlas_budget = {}; im.mono_budget = {6, 4u << 20}; im.movie_budget = {3, 2u << 20}; im.icon_budget = {4, 2u << 20};')
     anchor = '    if (!reuse_image && !force_upload_now && total >= kStreamBytes) {'
     edit(anchor, '''    VkDeviceSize staging_offset = 0;
     uint8_t* staging = nullptr;
     if (!reuse_image && !force_upload_now && base_page &&
         fetch.dimension == xenos::DataDimension::k2DOrStacked) {
       using F = xenos::TextureFormat;
-      const bool alpha = format == F::k_8 || format == F::k_8_A || format == F::k_8_B ||
+      const bool alpha = format == F::k_8_8 || format == F::k_8 || format == F::k_8_A || format == F::k_8_B ||
           format == F::k_8_8_8_8 || format == F::k_8_8_8_8_A || format == F::k_4_4_4_4 ||
           format == F::k_1_5_5_5 || format == F::k_DXT1 || format == F::k_DXT2_3 ||
           format == F::k_DXT4_5 || format == F::k_DXT3A || format == F::k_DXT5A;
       auto& budget = movie ? im.movie_budget : mono ? im.mono_budget : im.atlas_budget;
-      if (budget.take(alpha, level_count, layers, total)) {
+      const bool mask = format == F::k_8 || format == F::k_8_A || format == F::k_8_B ||
+          format == F::k_8_8 || format == F::k_DXT3A || format == F::k_DXT5A;
+      if (budget.take(alpha, level_count, layers, total) ||
+          im.icon_budget.take_icon(alpha, mask, width, height, level_count, layers, total)) {
         staging = upload.allocate(size_t(total), 16, staging_offset);
         if (staging) {
           ++im.atlas_uploads;

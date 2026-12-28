@@ -111,17 +111,47 @@ class Font:
         return bytes(body)
 
 
+# The console stores 17 controller symbols in the two menu tables and
+# embeds the pause symbol directly in tutorial strings.
+BUTTONS = frozenset((163, 165, 167, 172, 175, 177, 179, 180, 181, 182,
+                     183, 184, 185, 187, 188, 189, 190, 9674))
+
+
+def check_menu(fonts, menu):
+    symbols = {ord(text) for key, text in menu.items() if key.endswith("_SYMBOL")}
+    if symbols | {184} != BUTTONS or not any(chr(184) in text for text in menu.values()):
+        raise ValueError("Unexpected console button mapping")
+    required = {ord(c) for text in menu.values() for c in text if not c.isspace()}
+    if not {1, 3, 5}.issubset(fonts) or len(required) < 100:
+        raise ValueError("Incomplete menu or font input")
+    for ident in (1, 3, 5):
+        glyphs = fonts[ident].glyphs
+        for code in required | BUTTONS:
+            if code not in glyphs or len(glyphs[code][0]) <= 2:
+                raise ValueError(f"Missing menu outline in face {ident} for U+{code:04X}")
+        for code in BUTTONS:
+            if int.from_bytes(glyphs[code][1], "little", signed=True) <= 0:
+                raise ValueError("Invalid controller glyph advance")
+    if any(fonts[1].glyphs[c] != fonts[3].glyphs[c] for c in BUTTONS):
+        raise ValueError("Subtitle prompts differ from controller outlines")
+
+
 def convert(original):
     import hashlib
     from swf_font_scale import scale_glyph, scale_metric
     if hashlib.sha256(original).hexdigest() != "496c12a9072105a2e9552970ca84d8e46a0d5f12daaeb33bc22d47b7dc79026c":
         raise ValueError("Unexpected Latin font input")
     prefix, tags = swf_parts(original)
+    faces = {f.ident: f for kind, body in tags if kind == 75 for f in [Font.parse(body)]}
     expected, rebuilt = {}, []
     for kind, body in tags:
         if kind == 75:
             font = Font.parse(body)
             if font.ident in (1, 3, 5):
+                if font.ident == 1:
+                    # Subtitle has four holes and ordinary punctuation at other
+                    # controller positions. Use the original 360 button artwork.
+                    font.glyphs.update({c: faces[3].glyphs[c] for c in BUTTONS})
                 font.glyphs = {code: scale_glyph(g) for code, g in font.glyphs.items()}
                 font.metrics = b''.join(scale_metric(font.metrics[i:i+2]) for i in range(0, 6, 2))
                 font.kerning = [(a, b, scale_metric(k)) for a, b, k in font.kerning]
@@ -151,4 +181,14 @@ def build_font(root):
         download_parts(Path(tmp), {"parts": [part]})
         with (Path(tmp) / part["name"]).open("rb") as stream:
             stream.seek(34228224)
-            return convert(stream.read(130610))
+            result = convert(stream.read(130610))
+            import hashlib
+            if len(result) != 101857 or hashlib.sha256(result).hexdigest() != (
+                    "0a7fa72305af0f0d17b02c64c693751abb04bdb341d7c5f4e68358e02a018ede"):
+                raise ValueError("Bundle font differs from the verified runtime view")
+            from game_localization import english_map
+            fonts = {f.ident: f for k, b in swf_parts(result)[1] if k == 48 for f in [Font.parse(b)]}
+            for offset, length in ((33591296, 312313), (36134912, 78652)):
+                stream.seek(offset)
+                check_menu(fonts, english_map(stream.read(length)))
+            return result

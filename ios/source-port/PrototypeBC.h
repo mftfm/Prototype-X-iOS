@@ -48,8 +48,18 @@ inline void packed_rgba(Packed format, uint16_t pixel, uint8_t* dst) {
 struct AtlasBudget {
   unsigned count = 2;
   uint64_t bytes = 4u << 20;
+  // Reserve space for masks and small icon sheets, including their full mip chain.
+  bool take_icon(bool alpha, bool mask, unsigned width, unsigned height,
+                 unsigned levels, unsigned layers, uint64_t size) {
+    const unsigned limit = mask ? 1024 : 256;
+    if (!levels || !width || !height || width > limit || height > limit) return false;
+    return alpha && layers == 1 && reserve(size);
+  }
   bool take(bool alpha_2d, unsigned levels, unsigned layers, uint64_t size) {
-    if (!alpha_2d || levels != 1 || layers != 1 || !count || !size || size > bytes) return false;
+    return alpha_2d && levels == 1 && layers == 1 && reserve(size);
+  }
+  bool reserve(uint64_t size) {
+    if (!count || !size || size > bytes) return false;
     --count;
     bytes -= size;
     return true;

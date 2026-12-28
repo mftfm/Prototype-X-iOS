@@ -30,7 +30,7 @@ Build 14 applies the selected GPU preset via ReXGlue command-line flags after la
 
 ## Build 15
 
-The build verifies resource part 1 and the embedded Latin font, converts the three Latin faces to DefineFont2 and preserves the icon face. The SDK mounts dm/art/hud under the read-only game device after disk indexing when no loose hud directory exists. A successful mount alone cannot prove guest use.
+The build verifies resource part 1 and the embedded Latin font, converts the three Latin faces to DefineFont2 and preserves the digital face. The SDK mounts dm/art/hud under the read-only game device after disk indexing when no loose hud directory exists. A successful mount alone cannot prove guest use.
 
 Low and Performance select bilinear presentation. Active passes may extend from 128 to 256 draws after 1,200 scene draws. Explicit submissions remain intact. The optional packed BC1 path requires non-native decoding, 1555 support and a single 2D layer at least 256 by 256 with at least four levels. Driver support is checked at cache initialization. Single-channel textures with one level have exact per-frame hashing and separate bounded upload budgets for movie planes and other masks.
 

@@ -47,6 +47,13 @@ int main() {
   packed_rgba(Packed::RGBA4444, 0xF321, pixel);
   assert(pixel[0] == 17 && pixel[1] == 34 && pixel[2] == 51 && pixel[3] == 255);
 
+  AtlasBudget icons{4, 2u << 20};
+  assert(!icons.take_icon(true, false, 512, 512, 4, 1, 128));
+  assert(!icons.take_icon(true, true, 256, 256, 4, 2, 128));
+  assert(!icons.take_icon(false, false, 64, 64, 1, 1, 64));
+  assert(icons.take_icon(true, true, 1024, 1024, 4, 1, 1400000));
+  assert(icons.take_icon(true, false, 256, 256, 6, 1, 350000));
+  assert(!icons.take_icon(true, false, 256, 256, 6, 1, 350000));
   AtlasBudget budget;
   assert(!budget.take(false, 1, 1, 32));
   assert(!budget.take(true, 2, 1, 32));

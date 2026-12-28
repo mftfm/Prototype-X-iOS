@@ -17,7 +17,7 @@ static bool PXPatchRange(uint8_t* dst, size_t offset, size_t count,
 
 static unsigned PXFontView(uint8_t* dst, size_t offset, size_t count,
                            const std::vector<uint8_t>& font) {
-  if (font.size() != 97575) return 0;
+  if (font.size() != 101857) return 0;
   const uint32_t n = uint32_t(font.size());
   const uint8_t length[] = {uint8_t(n >> 24), uint8_t(n >> 16), uint8_t(n >> 8), uint8_t(n)};
   unsigned result = PXPatchRange(dst, offset, count, 6944, length, sizeof(length)) ? 1 : 0;
@@ -47,7 +47,7 @@ def archive_read(text):
       std::vector<uint8_t> bytes;
       if (const char* path = std::getenv("PROTOTYPE_RCF_FONT")) {
         std::ifstream input(path, std::ios::binary);
-        bytes.resize(97575);
+        bytes.resize(101857);
         if (!input.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) bytes.clear();
       }
       return bytes;

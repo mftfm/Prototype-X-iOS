@@ -466,8 +466,8 @@ static bool PXEnablePackedFont(NSURL *documents, NSString *art) {
     NSString *font = [art stringByAppendingPathComponent:@"hud/fonts_latin.gfx"];
     FILE *asset = fopen(font.fileSystemRepresentation, "rb");
     if (!asset) return false;
-    const bool valid = PXCheckRange(asset, 0, 97575,
-        "107488357496d7aaace996d7a73ec80b382e7fab1efc45e241ec8ad1a207cb0f");
+    const bool valid = PXCheckRange(asset, 0, 101857,
+        "0a7fa72305af0f0d17b02c64c693751abb04bdb341d7c5f4e68358e02a018ede");
     fclose(asset);
     return valid && setenv("PROTOTYPE_RCF_FONT", font.fileSystemRepresentation, 1) == 0;
 }
