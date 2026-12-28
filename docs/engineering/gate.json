@@ -14,20 +14,20 @@
       "name": "build",
       "command": "python -u tools/build_source_ios.py --generated \"$RUNNER_TEMP/prototype-codegen\" --output out/source-ios",
       "result": "skip",
-      "evidence": "Run 52244793237 stopped at launcher checkout. Replacement macOS compilation pending."
+      "evidence": "Run 52247830982 did not receive a macOS runner. Single-Mac replacement pending."
     },
     {
       "name": "regression",
       "command": "python -m unittest discover -s tests -v",
       "exit": 0,
       "result": "pass",
-      "evidence": "159 Windows passes, 9 skips. Offline staging, actionlint, both menu tables and complete archive readback passed."
+      "evidence": "160 Windows passes, 9 skips. Offline staging, actionlint, both menu tables and complete archive readback passed."
     },
     {
       "name": "review",
       "reviewer": "independent_reviewer",
       "result": "pass",
-      "evidence": "Independent reviewer reproduced the corrected font output and table coverage and found no blocking issue."
+      "evidence": "Independent review confirmed launcher validation, conditional packaging and encrypted uploads in the consolidated workflow."
     },
     {
       "name": "device",

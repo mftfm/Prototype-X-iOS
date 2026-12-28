@@ -31,18 +31,21 @@ jobs:
           git -C references/prototype-switch checkout --detach ea65b2e188c62be33fe00e566288e61914e4a78e
       - run: python -m unittest discover -s tests -v
 
-  launcher:
-    # Run the lightweight launcher checks on Apple silicon. Keep the larger
-    # memory budget of the Intel runner for the translated C++ compilation.
-    runs-on: macos-26
-    timeout-minutes: 25
+  source-ios:
+    # Validate the launcher before codegen on the same Mac that compiles the IPA.
+    needs: test
+    runs-on: macos-26-intel
+    timeout-minutes: 135
+    env:
+      BUILD_IPA: ${{ github.event_name == 'workflow_dispatch' || (github.repository == 'mftfm/Prototype-X-iOS' && contains(github.event.head_commit.message, '[build-ios]')) }}
+      IPA_RECIPIENT: '5195d66b3cdd4ac45183ebb19f65034b924dad2c0559ec96fc51f7a5ba08732f'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        id: launcher_checkout
+        id: mac_checkout
         continue-on-error: true
         with:
           persist-credentials: false
-      - if: steps.launcher_checkout.outcome == 'failure'
+      - if: steps.mac_checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -56,21 +59,8 @@ jobs:
           python -m unittest discover -s tests -p 'test_config_defaults.py' -v
           python tools/resource_import_smoke.py --out out/launcher/import
 
-  source-ios:
-    needs: [test, launcher]
-    if: github.event_name == 'workflow_dispatch' || (github.repository == 'mftfm/Prototype-X-iOS' && contains(github.event.head_commit.message, '[build-ios]'))
-    runs-on: macos-26-intel
-    timeout-minutes: 120
-    env:
-      IPA_RECIPIENT: '5195d66b3cdd4ac45183ebb19f65034b924dad2c0559ec96fc51f7a5ba08732f'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.14'
       - name: Verify preinstalled Xcode, CMake and Ninja and install binary dependencies
+        if: env.BUILD_IPA == 'true'
         timeout-minutes: 5
         run: |
           xcodebuild -version
@@ -83,23 +73,29 @@ jobs:
           python -c "from nacl.public import SealedBox"
       # Keep objects compiled from the private translation on the runner.
       - name: Cache pinned public Git dependencies
+        if: env.BUILD_IPA == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools/source-port/git-cache
           key: prototype-public-git-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('references.lock.json', 'tools/prepare_source_port.py') }}
       - name: Fetch original port source at the reviewed revision
+        if: env.BUILD_IPA == 'true'
         run: |
           git init references/prototype-switch
           git -C references/prototype-switch fetch --depth 1 https://github.com/fungalspores/prototype-switch.git 292de4b382dbe335011d8b4f56ec4212df5ef74c ea65b2e188c62be33fe00e566288e61914e4a78e
           git -C references/prototype-switch checkout --detach ea65b2e188c62be33fe00e566288e61914e4a78e
       - name: Reproduce reviewed codegen from the matching resource set
+        if: env.BUILD_IPA == 'true'
         timeout-minutes: 35
         run: python -u tools/ci_regenerate.py --output "$RUNNER_TEMP/prototype-codegen"
       - name: Compile native ARM64 guest, original renderer, SDK and UIKit importer
+        if: env.BUILD_IPA == 'true'
         run: python -u tools/build_source_ios.py --generated "$RUNNER_TEMP/prototype-codegen" --output out/source-ios
       - name: Seal IPA to the local recipient
+        if: env.BUILD_IPA == 'true'
         run: python tools/ipa_artifact.py --recipient "$IPA_RECIPIENT" out/source-ios/Prototype-native-development.ipa out/source-ios/Prototype-X.ipa.sealed
       - name: Upload encrypted IPA and build report
+        if: env.BUILD_IPA == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Prototype-X-encrypted
@@ -109,7 +105,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Seal failure diagnostics
-        if: failure() && hashFiles('out/source-ios/logs/*.log') != ''
+        if: failure() && env.BUILD_IPA == 'true' && hashFiles('out/source-ios/logs/*.log') != ''
         run: |
           zip -q -j out/failure.zip out/source-ios/logs/*.log
           if [ -f out/source-ios/staged/logs/prepare-generated.log ]; then
@@ -117,7 +113,7 @@ jobs:
           fi
           python tools/ipa_artifact.py --recipient "$IPA_RECIPIENT" out/failure.zip out/failure.zip.sealed
       - name: Upload encrypted diagnostics
-        if: failure()
+        if: failure() && env.BUILD_IPA == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Prototype-X-diagnostics
@@ -125,6 +121,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
       - name: Remove generated build input
-        if: always()
+        if: always() && env.BUILD_IPA == 'true'
         run: |
           python -c 'import os,pathlib,shutil; p=pathlib.Path(os.environ["RUNNER_TEMP"])/"prototype-codegen"; shutil.rmtree(p,ignore_errors=True)'

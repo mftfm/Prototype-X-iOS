@@ -16,6 +16,23 @@ from test_ios_build import executable, name
 
 
 class NativeSourceBuildTests(unittest.TestCase):
+    def test_single_mac_runs_launcher_before_private_build(self):
+        workflow = (ROOT / ".github/workflows/build-source-ios.yml").read_text()
+        self.assertEqual(workflow.count("runs-on: macos-"), 1)
+        job = workflow.split("  source-ios:", 1)[1]
+        self.assertIn("needs: test", job)
+        self.assertIn("runs-on: macos-26-intel", job)
+        launcher, private = job.split("      - name: Verify preinstalled", 1)
+        self.assertIn("resource_import_smoke.py", launcher)
+        self.assertIn("test_import_translations.py", launcher)
+        self.assertIn("test_config_defaults.py", launcher)
+        self.assertNotIn("if: env.BUILD_IPA", launcher)
+        self.assertIn("github.event_name == 'workflow_dispatch'", launcher)
+        self.assertIn("contains(github.event.head_commit.message, '[build-ios]')", launcher)
+        for step in private.split("      - name: "):
+            self.assertIn("env.BUILD_IPA == 'true'", step.splitlines()[1])
+        self.assertLess(private.index("Seal IPA"), private.index("Upload encrypted IPA"))
+
     def test_build_tool_setup_uses_prebuilt_dependencies(self):
         workflow = (ROOT / ".github/workflows/build-source-ios.yml").read_text()
         job = workflow.split("  source-ios:", 1)[1]

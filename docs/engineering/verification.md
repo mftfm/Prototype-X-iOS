@@ -51,3 +51,7 @@ GitHub run 52244793237 passed Linux tests and stopped during launcher checkout. 
 The 16 records in PrototypeDigital were previously misidentified as button icons. The 17 symbol entries plus the embedded pause character use the body and title fonts. The new conversion reuses the body outlines at the subtitle controller positions. Both verified text tables have 2,951 entries and cover 130 distinct non-whitespace characters each. All three converted faces passed outline checks and all controller advances were positive. The 101,857-byte font passed the full local C++ archive readback in 64 KiB chunks. Non-font data matched the original. No new physical-device results.
 
 Windows python -m unittest discover -s tests -v passed 159 with nine skips of 168. Offline staging to work/fps16-icons succeeded for 157 units. Independent review reproduced the conversion and coverage. The supplemental icon budget allows four uploads totaling at most 2 MiB per frame. Other eligible textures may consume the budget first.
+
+## Build 16 runner recovery
+
+GitHub check annotations showed a ten-minute timeout in run 52244793237 and no assigned ARM runner in run 52247830982. Consolidated launcher validation and the encrypted build on one Intel Mac with a 135-minute job budget. No game code changed. actionlint and all seven focused workflow/build tests passed. Windows python -m unittest discover -s tests -v passed 160 with nine skips of 169. Independent review found no workflow blocker. Hosted compilation and device testing remain pending.
