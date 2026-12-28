@@ -1,6 +1,6 @@
 # Prototype X iOS
 
-Prototype X is a fork maintained by MftFM of [hyc1743/prototype-ios](https://github.com/hyc1743/prototype-ios) for iPhone and iPad. It targets iOS 26 or later. Prototype X 1.2.0 build 16 targets missing text and slow gameplay. **Device validation is pending.**
+Prototype X is a fork maintained by MftFM of [hyc1743/prototype-ios](https://github.com/hyc1743/prototype-ios) for iPhone and iPad. It targets iOS 26 or later. Prototype X 1.2.0 build 17 targets missing text and slow gameplay. **Device validation is pending.**
 
 The project builds translated PowerPC game code for ARM64, uses ReXGlue for runtime services, routes controls through SDL3 and UIKit, and renders through Vulkan and MoltenVK. The [engineering notes](docs/engineering/architecture.md) map the build and runtime paths.
 
@@ -21,6 +21,10 @@ The [upstream FPS Profile](https://github.com/hyc1743/prototype-ios/releases/tag
 Low and Performance use bilinear scaling and allow larger batches during heavy render passes. Automatic applies the same changes when it picks Performance. Large mipmapped BC1 textures can use 16-bit fallback storage on supported devices without BC compression. This reduces color precision. Balanced and Quality retain the previous scaling and storage settings.
 
 ## What changed
+
+- Build 17 fixes the guest cache-line clear size and corrects channel selection for one- and two-channel render targets. Block-compressed textures now bypass stale resolved images at reused addresses.
+- Low and Performance target the measured 1,840-pitch scene with single-sample rendering and a smaller render area when the scissor permits. Ambient pedestrian and vehicle defaults are 25% and 50% respectively. The game still controls scripted settings. These presets may show more jagged edges or quieter streets.
+- Native BC devices retain the original game font in all presets. On devices without BC compression, Balanced and Quality also use the original font. Low and Performance use the verified controller glyph conversion and preserve custom loose HUD files. No resolution preset changed in this build.
 
 - Build 16 also handles requests for the font inside the original archive. It verifies the archive index and font bytes and applies the replacement only to returned read buffers. Custom loose HUD directories disable this change.
 - Low tests a smaller HDR target on compatible devices and records sampled per-pass timings. Low and Performance prefer fragment-based color copies. Use Balanced to compare against the earlier copy and HDR behavior.

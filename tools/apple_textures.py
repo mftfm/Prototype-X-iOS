@@ -15,7 +15,7 @@ def texture_source(text):
     edit('#include "native_textures.h"', '#include "native_textures.h"\n#include "PrototypeBC.h"')
     edit('  kDXT3A,', '  kDXT3A,\n  kDecodeBC1, kDecodeBC1Packed, kDecodeBC2, kDecodeBC3, kDecodeBC4, kDecodeBC4S,\n'
          '  kDecodeBC5, kDecodeBC5S, kDecodeDXT3A,')
-    edit('  kDXT3A,', '  kDXT3A, kExpand565, kExpand1555, kExpand4444,')
+    edit('  kDXT3A,', '  kDXT3A, kExpand565, kExpand1555, kExpand4444, kWhiteMask,')
     edit('struct TextureCache::Impl {', '''struct TextureCache::Impl {
   bool native_bc = false, compact_bc1 = false, pack565 = false, pack1555 = false, pack4444 = false;
   prototype_bc::AtlasBudget atlas_budget, mono_budget{6, 4u << 20}, movie_budget{3, 2u << 20};
@@ -51,6 +51,18 @@ def texture_source(text):
 ''' + anchor)
     anchor = '  HostFormat host_format = GetHostFormat(format);'
     edit(anchor, anchor + '''
+  // Materialize the console 111W/111R masks on the fallback device.
+  // Leave native BC devices, movies, signed views and other swizzles alone.
+  const bool white_mask = !im.native_bc && !is_signed && base_page && !mip_max_level &&
+      !depth_minus_1 && width_minus_1 < 1024 && height_minus_1 < 1024 &&
+      fetch.dimension == xenos::DataDimension::k2DOrStacked &&
+      (format == xenos::TextureFormat::k_8 || format == xenos::TextureFormat::k_8_A ||
+       format == xenos::TextureFormat::k_8_B) &&
+      GuestToHostSwizzle(fetch.swizzle, kSwizzleRRRR) == XE_GPU_MAKE_TEXTURE_SWIZZLE(1, 1, 1, R);
+  if (white_mask) {
+    host_format = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_UNDEFINED, Conversion::kWhiteMask,
+                   kSwizzleRGBA, false, 4};
+  }
   // DXT3A has only eight guest bytes but its native BC2 expansion writes
   // sixteen. Use R8 on every device to avoid overlapping adjacent blocks.
   const bool signed_bc = !im.native_bc && is_signed &&
@@ -99,7 +111,7 @@ def texture_source(text):
     }
   }''')
     edit('  key.format = uint32_t(format);',
-         '  key.format = uint32_t(format) | (signed_bc ? 0x80000000u : 0u);')
+         '  key.format = uint32_t(format) | (signed_bc ? 0x80000000u : 0u) | (white_mask ? 0x40000000u : 0u);')
     # Reuse the renderer's retirement and memo invalidation path. Only trim
     # idle images over budget, never pending transfers or the active set.
     anchor = 'if (IdleTextureExpired(frame, texture->last_used_frame, bool(texture->stream)))'
@@ -107,7 +119,10 @@ def texture_source(text):
                        : (!texture->stream && frame > texture->last_used_frame &&
                           frame - texture->last_used_frame > 120))""")
     anchor = '    case Conversion::kCTX1:'
-    cases = '''    case Conversion::kExpand565:
+    cases = '''    case Conversion::kWhiteMask:
+      prototype_bc::white_mask(in, SwapXor(endian), out);
+      break;
+    case Conversion::kExpand565:
     case Conversion::kExpand1555:
     case Conversion::kExpand4444: {
       uint16_t pixel;
@@ -185,6 +200,24 @@ def texture_source(text):
 ''' + anchor)
     edit('    VkDeviceSize staging_offset = 0;\n    uint8_t* staging = upload.allocate(size_t(total), 16, staging_offset);',
          '    if (!staging) staging = upload.allocate(size_t(total), 16, staging_offset);')
+    edit('  uint32_t swizzle = GuestToHostSwizzle(fetch.swizzle, texture->host_format_swizzle);',
+         '''  uint32_t swizzle = white_mask ? kSwizzleRGBA :
+      GuestToHostSwizzle(fetch.swizzle, texture->host_format_swizzle);
+  if (white_mask) {
+    static const bool logged_mask = [] {
+      REXLOG_WARN("[apple-ui] expanded guest alpha mask to RGBA");
+      return true;
+    }();
+    (void)logged_mask;
+  }''')
+    # A previous resolve may have occupied this page before a block texture
+    # was uploaded. Xenos cannot resolve directly to block-compressed formats.
+    anchor = '  // A texture a resolve wrote: the image, not the memory.\n  if (fetch.dimension != xenos::DataDimension::k3D &&'
+    edit(anchor, '''  const auto* fetch_info = FormatInfo::Get(rex::graphics::GetBaseFormat(fetch.format));
+  if (base_page && fetch_info && fetch_info->block_width == 1 && fetch_info->block_height == 1 &&
+      fetch.dimension != xenos::DataDimension::k3D &&''')
+    edit('        dest.host_swizzle = host_swizzle;', '''        dest.host_swizzle = host_swizzle;
+        im.ForgetAnswersAt(address, stats_);''')
     text = memory_source(text)
     return text
 

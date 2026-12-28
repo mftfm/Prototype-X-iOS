@@ -721,6 +721,8 @@ static bool RexSwitchSetCurrentThreadMask(uint32_t) { return false; }
     # source and does not invoke the upstream build or the game.
     with (logs / "prepare-generated.log").open("w", encoding="utf8") as output:
         subprocess.run([sys.executable, str(codegen_patch), str(gen)], check=True, stdout=output, stderr=subprocess.STDOUT)
+    from apple_scene import guest_source
+    scene_hooks = guest_source(gen, prototype / "src")
     speed_root = upstream / "tools/mgr"
     speed_records = apply_speed_tools(speed_root, gen, logs / "prepare-generated.log")
     shutil.copyfile(speed_root / "LICENSE-mgr-nx-deko", out / "mgr-nx-deko-LICENSE")
@@ -758,7 +760,8 @@ static bool RexSwitchSetCurrentThreadMask(uint32_t) { return false; }
     from apple_native_fixes import renderer_source
     from apple_phase2 import gpu_source
     from apple_phase3 import tile_source
-    after = tile_source(gpu_source(renderer_source(after)))
+    from apple_scene import renderer as scene_renderer
+    after = scene_renderer(tile_source(gpu_source(renderer_source(after))))
     shutil.copyfile(ROOT / "ios/source-port/PrototypePrimitiveIndices.h",
                     prototype / "src/native/PrototypePrimitiveIndices.h")
     renderer.write_text(after, encoding="utf8", newline="\n")
@@ -780,7 +783,7 @@ static bool RexSwitchSetCurrentThreadMask(uint32_t) { return false; }
               "compatibility_patch_sha256": PATCH_SHA256, "dependency_source_commit": DEPENDENCY_COMMIT,
               "dependency_pins": dependencies, "dependencies_populated": args.fetch_dependencies,
               "generated_compile_units": len(names), "generated_input_files": input_inventory,
-              "generated_prepared_files": inventory(gen), "speed_patches": speed_records,
+              "generated_prepared_files": inventory(gen), "speed_patches": speed_records, "scene_hooks": scene_hooks,
               "app_source_files": inventory(prototype / "src"),
               "source_overlays": overlays, "cmake_sha256": sha(out / "CMakeLists.txt"),
               "ios_remaining": ["target-SDK compile/link and fiber tests", "UIKit resource importer and virtual controller",

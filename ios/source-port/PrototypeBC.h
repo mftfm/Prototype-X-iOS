@@ -31,6 +31,11 @@ inline void copy_guest(void* destination, const uint8_t* src, size_t bytes, unsi
 }
 
 enum class Packed { RGB565, ARGB1555, RGBA4444 };
+inline void white_mask(const uint8_t* src, unsigned mask, uint8_t* dst) {
+  dst[0] = dst[1] = dst[2] = 255;
+  copy_guest(dst + 3, src, 1, mask);
+}
+
 inline void packed_rgba(Packed format, uint16_t pixel, uint8_t* dst) {
   if (format == Packed::RGBA4444) {
     for (unsigned c = 0; c < 4; ++c) dst[c] = ((pixel >> (4*c)) & 15) * 17;

@@ -55,3 +55,7 @@ Windows python -m unittest discover -s tests -v passed 159 with nine skips of 16
 ## Build 16 runner recovery
 
 GitHub check annotations showed a ten-minute timeout in run 52244793237 and no assigned ARM runner in run 52247830982. Consolidated launcher validation and the encrypted build on one Intel Mac with a 135-minute job budget. No game code changed. actionlint and all seven focused workflow/build tests passed. Windows python -m unittest discover -s tests -v passed 160 with nine skips of 169. Independent review found no workflow blocker. Hosted compilation and device testing remain pending.
+
+## Build 17
+
+python -m unittest discover -s tests -v with VS developer tools passed 162 with nine skips of 171. Offline preparation to work/fps17-final staged 157 units, 65 corrected cache-line clears and two ambient defaults. An additional Windows C++17 harness exercised the actual staged swizzles, sample scaling at raw pitches 920 and 1840, and conditional ambient stores. All passed. actionlint and git diff --check passed. Independent review identified a scaled-pitch ambiguity. Changed the area guard to use raw pitch, restaged and retested. The local iOS build stopped at the Xcode platform guard. Device visuals, performance and native BC regression checks remain open.

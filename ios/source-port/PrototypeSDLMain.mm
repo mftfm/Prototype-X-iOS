@@ -513,8 +513,8 @@ static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
             if (!ready) { SDL_Quit(); return EXIT_SUCCESS; }
 
             NSString *art = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"dm/art"];
-            setenv("PROTOTYPE_UI_ART", art.fileSystemRepresentation, 1);
-            fprintf(stderr, "[apple-ui] verified packed font view=%d\n", int(PXEnablePackedFont(documents, art)));
+            unsetenv("PROTOTYPE_UI_ART");
+            unsetenv("PROTOTYPE_RCF_FONT");
             std::vector<std::string> arguments;
             arguments.emplace_back(argc > 0 && argv && argv[0] ? argv[0] : "Prototype");
             for (int i = 1; i < argc; ++i) if (argv[i]) arguments.emplace_back(argv[i]);
@@ -527,12 +527,20 @@ static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
             NSString *selection = PXGraphicsProfile();
             id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
             const bool bc = gpu && gpu.supportsBCTextureCompression;
+            // Preserve the original archive and fonts on the native BC path.
             const auto graphics = PrototypeGraphics(selection.UTF8String, bc);
+            if (!bc && graphics.width <= 800 && PXEnablePackedFont(documents, art))
+                setenv("PROTOTYPE_UI_ART", art.fileSystemRepresentation, 1);
+            fprintf(stderr, "[apple-ui] original_font=%d\n", !getenv("PROTOTYPE_RCF_FONT"));
             arguments.emplace_back("--proto_render_width=" + std::to_string(graphics.width));
             arguments.emplace_back("--proto_render_height=" + std::to_string(graphics.height));
             if (graphics.width <= 800) {
                 arguments.emplace_back("--present_effect=bilinear");
                 arguments.emplace_back("--proto_apple_tile_batches=true");
+                arguments.emplace_back("--proto_apple_single_sample=true");
+                arguments.emplace_back("--p2_native_texture_lod_bias=0");
+                arguments.emplace_back(graphics.width == 640 ? "--proto_apple_ambient_percent=25"
+                                                              : "--proto_apple_ambient_percent=50");
                 arguments.emplace_back("--p2_native_fragment_copies=true");
                 if (graphics.width == 640) {
                     arguments.emplace_back("--p2_native_gpu_profile=true");

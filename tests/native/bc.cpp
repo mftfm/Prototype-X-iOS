@@ -20,6 +20,12 @@ int main() {
       }
     }
   }
+  for (unsigned mask = 0; mask < 4; ++mask) {
+    uint8_t result[6] = {13, 0, 0, 0, 0, 14};
+    white_mask(guest + 6, mask, result + 1);
+    assert(result[0] == 13 && result[5] == 14);
+    assert(result[1] == 255 && result[2] == 255 && result[3] == 255 && result[4] == (6 ^ mask));
+  }
   uint8_t compact[40];
   std::fill_n(compact, 40, 0xCC);
   const uint8_t cutout[] = {31,0,0,248,0xC4,0xC4,0xC4,0xC4};

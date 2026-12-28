@@ -52,11 +52,12 @@ def archive_read(text):
       }
       return bytes;
     }();
-    const unsigned touched = PXFontView(buffer.data(), byte_offset, *out_bytes_read, font);
+    unsigned touched = PXFontView(buffer.data(), byte_offset, *out_bytes_read, font);
+    if ((touched & 2) && byte_offset + *out_bytes_read >= 34228224 + font.size()) touched |= 4;
     static std::atomic<unsigned> seen{0};
     if (touched && (touched & ~seen.fetch_or(touched))) {
-      REXFS_WARN("[apple-ui] archive view index={} glyph_bytes={} offset={} bytes={}",
-                 bool(touched & 1), bool(touched & 2), byte_offset, *out_bytes_read);
+      REXFS_WARN("[apple-ui] archive view index={} glyph_bytes={} last_byte={} offset={} bytes={}",
+                 bool(touched & 1), bool(touched & 2), bool(touched & 4), byte_offset, *out_bytes_read);
     }
   }
   return status;""" + end)
@@ -75,8 +76,8 @@ def tile_source(text):
         VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
     g_float7e3_as_r11g11b10 = (hdr.optimalTilingFeatures & needed) == needed;
   }
-  REXLOG_WARN("[apple-gpu] fragment_copies={} pass_profile={} HDR scene target {}",
-              fragment_copies, profile_pool != VK_NULL_HANDLE,""")
+  REXLOG_WARN("[apple-gpu] fragment_copies={} HDR scene target {}",
+              fragment_copies,""")
     text = once(text, '  REXLOG_INFO("{}", line);', '  REXLOG_WARN("{}", line);')
     text = once(text, "if (++profiled_frames < 20)", "if (++profiled_frames < 8)")
     text = once(text, "about every 10 seconds at 30 fps", "every 128 frames")

@@ -1,0 +1,132 @@
+"""Prototype guest and renderer fixes for the reviewed iOS source pair."""
+import re
+from apple_phase2 import once
+
+
+def guest_source(gen, source):
+    # Equivalent to prototype-switch prototype/tools/patch_generated.py.
+    # This SDK emits the short PowerPC variant even on Xenon.
+    dcbz = re.compile(r"(// dcbz [^\n]*\n\s*ea = [^\n;]*& )~31;(\n\s*memset\(\(void\*\)REX_RAW_ADDR\(ea\), 0, )32\);")
+    sites = 0
+    for p in sorted(gen.glob("prototype_recomp.*.cpp")):
+        data = p.read_bytes()
+        if b"// dcbz " not in data:
+            continue
+        text = data.decode().replace("\r\n", "\n")
+        text, count = dcbz.subn(r"\1~127;\g<2>128);", text)
+        if count != text.count("// dcbz "):
+            raise ValueError("Unknown dcbz instruction layout")
+        sites += count
+        p.write_text(text, encoding="utf8", newline="\n")
+    if sites != 65:
+        raise ValueError(f"Expected 65 Xenon cache clears, found {sites}")
+
+    # Confirmed in the local translation against Blacklight ReSwitch's
+    # prototype_natives.cpp. Only scale default ambient peds/vehicles at init
+    # and reset. The game's explicit scripted density setter takes precedence.
+    for unit, name, reg in ((71, "823B5D80", "r31"), (124, "823A5E68", "r3")):
+        p = gen / f"prototype_recomp.{unit}.cpp"
+        text = p.read_text(encoding="utf8")
+        marker = f"DEFINE_REX_FUNC(sub_{name}) {{"
+        head, body = text.split(marker)
+        body, tail = body.split("\n}", 1)
+        obj = "ctx." + reg + ".u32"
+        for offset in (1272, 1276, 1280):
+            if body.count(f"REX_STORE_U32({obj} + {offset}, temp.u32);") != 1:
+                raise ValueError("Ambient manager layout changed")
+        anchor = f"REX_STORE_U32({obj} + 1280, temp.u32);"
+        body = once(body, anchor, anchor + """
+    {
+      const float density = px_ambient_default();
+      if (density < 1.0f && temp.u32 == 0x3f800000u) {
+        PPCRegister adjusted{};
+        adjusted.f32 = density;
+        REX_STORE_U32(MANAGER + 1272, adjusted.u32);
+        REX_STORE_U32(MANAGER + 1276, adjusted.u32);
+        REX_STORE_U8(MANAGER + 1300, 1);
+      }
+    }""".replace("MANAGER", obj))
+        p.write_text(head + 'extern "C" float px_ambient_default();\n' + marker +
+                     body + "\n}" + tail, encoding="utf8", newline="\n")
+    quality = source / "proto_quality.cpp"
+    with quality.open("a", encoding="utf8", newline="\n") as f:
+        f.write("""
+REXCVAR_DEFINE_UINT32(proto_apple_ambient_percent, 100, "Prototype",
+                      "Default ambient crowd and traffic percentage")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+extern "C" float px_ambient_default() {
+  const auto percent = std::clamp(REXCVAR_GET(proto_apple_ambient_percent), 10u, 100u);
+  return float(percent) * 0.01f;
+}
+""")
+    return {"xenon_dcbz": sites, "ambient_defaults": 2}
+
+
+def renderer(text):
+    anchor = "REXCVAR_DEFINE_BOOL(proto_apple_tile_batches,"
+    text = once(text, anchor, """REXCVAR_DEFINE_BOOL(proto_apple_single_sample, false, "Prototype",
+                     "Use one raster sample per guest pixel for the main scene")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+""" + anchor)
+    text = once(text, "  bool multisample = true;", """  bool multisample = true;
+  bool single_scene = false;
+  uint32_t limited_width = UINT32_MAX;
+  uint32_t pass_width_limit = UINT32_MAX;
+  uint32_t narrow_passes = 0, reduced_samples = 0;""")
+    text = once(text, "  multisample = REXCVAR_GET(p2_native_msaa);", """  multisample = REXCVAR_GET(p2_native_msaa);
+  single_scene = !multisample && REXCVAR_GET(proto_apple_single_sample);
+  if (single_scene) limited_width = uint32_t(proto_render_width());""")
+    text = once(text, anchor, 'extern "C" int64_t proto_render_width();\n' + anchor)
+    # Keep guest pitch/tile arithmetic, change only raster and copy sampling.
+    # Use one policy for VPOS, depth aliases, viewport, clears and resolves.
+    for axis in ("X", "Y"):
+        marker = f"  uint32_t SampleScale{axis}(xenos::MsaaSamples guest) const {{"
+        text = once(text, marker, marker + """
+    if (single_scene && regs->Get<reg::RB_SURFACE_INFO>().surface_pitch == 1840) return 1;""")
+    text = once(text, "    profile_draws = profile_pool && REXCVAR_GET(p2_native_gpu_profile_draws);",
+                """    REXLOG_WARN("[apple-scene] pass_profile={} single_scene={} clip_width={}",
+                profile_pool != VK_NULL_HANDLE, single_scene, limited_width);
+    profile_draws = profile_pool && REXCVAR_GET(p2_native_gpu_profile_draws);""")
+    # Render area can only be narrowed when the draw scissor proves it is safe.
+    # Preserve the physical pitch, and reopen for a subsequent wider draw.
+    text = once(text, "uint32_t clear_count = 0);",
+                "uint32_t clear_count = 0, uint32_t area_limit = UINT32_MAX);")
+    text = once(text, "const VkClearAttachment* initial, uint32_t clear_count) {",
+                "const VkClearAttachment* initial, uint32_t clear_count, uint32_t area_limit) {")
+    text = once(text, "    if (targets.depth != pass.depth) compatible = false;",
+                """    if (targets.depth != pass.depth || area_limit > pass_width_limit) compatible = false;""")
+    text = once(text, "  info.renderArea.extent = {width, height};\n  info.layerCount = 1;\n  info.colorAttachmentCount = color_count;",
+                """  pass_width_limit = area_limit;
+  if (area_limit < width) {
+    ++narrow_passes;
+    width = area_limit;
+  }
+  info.renderArea.extent = {width, height};
+  info.layerCount = 1;
+  info.colorAttachmentCount = color_count;""")
+    text = once(text, "  if (!BeginPass(targets)) return skip(14);", """  uint32_t area_limit = UINT32_MAX;
+  if (single_scene && targets.depth && r.Get<reg::RB_SURFACE_INFO>().surface_pitch == 1840) {
+    if (uint64_t(st.scissor.offset[0]) + st.scissor.extent[0] <= limited_width)
+      area_limit = limited_width;
+    if (r.Get<reg::RB_SURFACE_INFO>().msaa_samples != xenos::MsaaSamples::k1X)
+      ++reduced_samples;
+  }
+  if (!BeginPass(targets, nullptr, 0, area_limit)) return skip(14);""")
+    anchor = '      REXLOG_WARN("[apple-perf] 60 scene frames'
+    text = once(text, anchor, """      REXLOG_WARN("[apple-scene] narrowed_passes={} reduced_sample_draws={}",
+                  narrow_passes, reduced_samples);
+      narrow_passes = reduced_samples = 0;
+""" + anchor)
+    anchor = "    ResolveDestination* dest = textures.GetResolveDestination(\n        dest_base & 0x1FFFFFFF, dest_width, dest_height, dest_format, host_swizzle, c);"
+    return once(text, anchor, """    if (!is_depth) {
+      using CF = xenos::ColorFormat;
+      const auto fmt = dest_info.copy_dest_format;
+      if (fmt == CF::k_8 || fmt == CF::k_8_A || fmt == CF::k_8_B) {
+        host_swizzle = dest_info.copy_dest_swap ? XE_GPU_MAKE_TEXTURE_SWIZZLE(B, B, B, B)
+                                                : XE_GPU_MAKE_TEXTURE_SWIZZLE(R, R, R, R);
+      } else if (fmt == CF::k_8_8) {
+        host_swizzle = dest_info.copy_dest_swap ? XE_GPU_MAKE_TEXTURE_SWIZZLE(B, G, G, G)
+                                                : XE_GPU_MAKE_TEXTURE_SWIZZLE(R, G, G, G);
+      }
+    }
+""" + anchor)

@@ -43,3 +43,9 @@ The prior device logs showed high GPU time and sporadic pipeline stalls. Reduce 
 The previous mount logged success without a guest font open. The upstream localization tool also hides the archive member. Supply the converted Latin font through the verified packed read path to cover archive-first loading while leaving disk resources unchanged. A missing map could be a separate fault. Do not treat font access as visual acceptance.
 
 Low uses the existing narrow HDR renderer mode experimentally. It lacks alpha and reduces precision. Check lighting, blending and effects against Balanced before enabling more broadly. Avoid blind shader skips and retain a hard cap of 256 draws even when the previous frame qualifies for larger batches.
+
+## Build 17 research
+
+Compared [Prototype Switch 1.5](https://github.com/fungalspores/prototype-switch/tree/3bfc92e5336d5bea36bdd871975bafeae4093255) and [Blacklight ReSwitch](https://github.com/lemasterxar5/blacklight_reswitch). The former expects density literals absent from the pinned translation. The latter identifies the ambient manager fields. Verified the three relevant routines locally and adjusted only default pedestrian and vehicle values at initialization and reset. The successor uses a different graphics backend. Its Switch measurements cannot predict iOS performance. Avoid broad volatile removal in generated polling code. Retain the audited generator because the newer output still requires a runtime migration.
+
+The game read the archive index and at least part of the converted font without visible text. Investigate render masks and view reuse before any further changes to font outlines. Check the last-byte signal separately. A slow gameplay sample attributed approximately 85% of measured GPU time to one scene pass. Pitch alone does not establish sample count. Preserve wider draw scopes when needed. Use Balanced as an original-font comparison with no crowd or sample adjustment.
