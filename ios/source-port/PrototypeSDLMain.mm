@@ -18,6 +18,7 @@ extern "C" NSString *PrototypeLauncherCredits(void);
 
 #import "PrototypeVulkanLifecycle.h"
 #include <mach/mach.h>
+#include <CommonCrypto/CommonDigest.h>
 
 #include <cerrno>
 #include <cstdio>
@@ -437,6 +438,40 @@ static bool SDLCALL GameWindowShown(void *, SDL_Event *event) {
     return true;
 }
 
+// Verify both source ranges before enabling the in-memory RCF view. No writes
+// to the original archive, no second 162 MB file, no patched disk cache.
+static bool PXCheckRange(FILE *file, long offset, size_t count, const char *digest) {
+    std::vector<unsigned char> data(count);
+    if (fseek(file, offset, SEEK_SET) || fread(data.data(), 1, count, file) != count) return false;
+    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.data(), (CC_LONG)count, hash);
+    char hex[65];
+    for (unsigned i = 0; i < sizeof(hash); ++i) snprintf(hex + i * 2, 3, "%02x", hash[i]);
+    return !strcmp(hex, digest);
+}
+
+static bool PXEnablePackedFont(NSURL *documents, NSString *art) {
+    unsetenv("PROTOTYPE_RCF_FONT");
+    NSURL *game = [documents URLByAppendingPathComponent:@"game"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:[game URLByAppendingPathComponent:@"art/hud"].path])
+        return false;
+    FILE *source = fopen([game URLByAppendingPathComponent:@"00art.rcf"].fileSystemRepresentation, "rb");
+    if (!source) return false;
+    const bool match = PXCheckRange(source, 60, 16332,
+        "f1ea22769be9c4a9fe9a238c1241289f73f200e88804c1101a6e8349688160c5") &&
+        PXCheckRange(source, 34228224, 130610,
+        "496c12a9072105a2e9552970ca84d8e46a0d5f12daaeb33bc22d47b7dc79026c");
+    fclose(source);
+    if (!match) return false;
+    NSString *font = [art stringByAppendingPathComponent:@"hud/fonts_latin.gfx"];
+    FILE *asset = fopen(font.fileSystemRepresentation, "rb");
+    if (!asset) return false;
+    const bool valid = PXCheckRange(asset, 0, 97575,
+        "107488357496d7aaace996d7a73ec80b382e7fab1efc45e241ec8ad1a207cb0f");
+    fclose(asset);
+    return valid && setenv("PROTOTYPE_RCF_FONT", font.fileSystemRepresentation, 1) == 0;
+}
+
 static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
     @autoreleasepool {
         for (;;) {
@@ -479,6 +514,7 @@ static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
 
             NSString *art = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"dm/art"];
             setenv("PROTOTYPE_UI_ART", art.fileSystemRepresentation, 1);
+            fprintf(stderr, "[apple-ui] verified packed font view=%d\n", int(PXEnablePackedFont(documents, art)));
             std::vector<std::string> arguments;
             arguments.emplace_back(argc > 0 && argv && argv[0] ? argv[0] : "Prototype");
             for (int i = 1; i < argc; ++i) if (argv[i]) arguments.emplace_back(argv[i]);
@@ -497,6 +533,11 @@ static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
             if (graphics.width <= 800) {
                 arguments.emplace_back("--present_effect=bilinear");
                 arguments.emplace_back("--proto_apple_tile_batches=true");
+                arguments.emplace_back("--p2_native_fragment_copies=true");
+                if (graphics.width == 640) {
+                    arguments.emplace_back("--p2_native_gpu_profile=true");
+                    arguments.emplace_back("--p2_native_scene_r11g11b10=true");
+                }
                 if (!bc) arguments.emplace_back("--proto_apple_compact_bc1=true");
             }
             fprintf(stderr, "[prototype-graphics] preset=%s internal=%ux%u metal_bc=%d\n",

@@ -36,6 +36,7 @@ SPEED_SHA256 = {
     "LICENSE-mgr-nx-deko": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
 }
 PATCHED_SDK_INPUTS = {
+    "src/filesystem/devices/host_path_file.cpp": "df27bb37e07b8d90f4b89ce49436d6cc8fa21b416f02e12aa93f52549e512fa1",
     "src/filesystem/devices/host_path_entry.cpp": "8a46a2716124457543549ee27bbf05ce4f6c5393739a0e7c1da71df131ab9e2e",
     "src/filesystem/devices/host_path_device.cpp": "be5ab042f925c17a6d22b60a0e98473f72c3d7d1db521c1854b3321212a2fc46",
     "src/graphics/pipeline/texture/conversion.cpp": "235adeffb14d0f53fb520e876cc886aabd6de631c287bb33ce821d45c29e69df",
@@ -554,6 +555,8 @@ endif()
                             "  return true;\n#endif\n}\n\nvoid SpirvToolsContext::Shutdown()")
     write("src/ui/vulkan/spirv_tools_context.cpp", spirv)
     from apple_phase2 import font_mount, font_open
+    from apple_phase3 import archive_read
+    write("src/filesystem/devices/host_path_file.cpp", archive_read)
     write("src/filesystem/devices/host_path_entry.cpp", font_open)
     write("src/filesystem/devices/host_path_device.cpp", font_mount)
     write("src/core/memory_posix.cpp", apple_memory_source)
@@ -754,7 +757,8 @@ static bool RexSwitchSetCurrentThreadMask(uint32_t) { return false; }
     overlays.append(stage_textures(prototype, diffs))
     from apple_native_fixes import renderer_source
     from apple_phase2 import gpu_source
-    after = gpu_source(renderer_source(after))
+    from apple_phase3 import tile_source
+    after = tile_source(gpu_source(renderer_source(after)))
     shutil.copyfile(ROOT / "ios/source-port/PrototypePrimitiveIndices.h",
                     prototype / "src/native/PrototypePrimitiveIndices.h")
     renderer.write_text(after, encoding="utf8", newline="\n")

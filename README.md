@@ -1,6 +1,6 @@
 # Prototype X iOS
 
-Prototype X is a fork maintained by MftFM of [hyc1743/prototype-ios](https://github.com/hyc1743/prototype-ios) for iPhone and iPad. It targets iOS 26 or later. Prototype X 1.1.1 build 15 is a test candidate for missing text, video color and slow gameplay. **Device validation is pending.**
+Prototype X is a fork maintained by MftFM of [hyc1743/prototype-ios](https://github.com/hyc1743/prototype-ios) for iPhone and iPad. It targets iOS 26 or later. Prototype X 1.2.0 build 16 targets missing text and slow gameplay. **Device validation is pending.**
 
 The project builds translated PowerPC game code for ARM64, uses ReXGlue for runtime services, routes controls through SDL3 and UIKit, and renders through Vulkan and MoltenVK. The [engineering notes](docs/engineering/architecture.md) map the build and runtime paths.
 
@@ -22,6 +22,8 @@ Low and Performance use bilinear scaling and allow larger batches during heavy r
 
 ## What changed
 
+- Build 16 also handles requests for the font inside the original archive. It verifies the archive index and font bytes and applies the replacement only to returned read buffers. Custom loose HUD directories disable this change.
+- Low tests a smaller HDR target on compatible devices and records sampled per-pass timings. Low and Performance prefer fragment-based color copies. Use Balanced to compare against the earlier copy and HDR behavior.
 - Build 15 mounts a read-only Latin font derived during the private build from verified resource part 1. It leaves the game archive, text, controls and save locations unchanged. The mount and the first guest font open produce separate log entries.
 - Movie planes and single-channel atlases get separate first-use upload budgets. Pipeline cache checkpoints can run during busy scenes.
 

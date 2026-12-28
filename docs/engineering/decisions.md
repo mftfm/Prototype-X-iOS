@@ -37,3 +37,9 @@ Use 80 by 16 aligned backbuffer dimensions. The graphics preset overrides width 
 Build 14 still showed selection art without labels. The font experiment follows the [upstream converter](https://github.com/hyc1743/prototype-ios/commit/3c4b697d02a1056564580feb108c4bc3e22ec719) with only the original Latin outlines. Leave the resource packs intact. Verify menu and pause rendering separately. The three-plane upload hypothesis needs video playback on device.
 
 The prior device logs showed high GPU time and sporadic pipeline stalls. Reduce active pass breaks and bandwidth in the two lower presets. Preserve synchronous compilation for visible draws. Checkpoint warmup keys every ten seconds at most when at least 64 new keys accumulate or compilation has been quiet for five seconds. On failure keep the old cache and retry later. See [Apple GPU guidance](https://developer.apple.com/videos/play/wwdc2020/10632/).
+
+## Build 16 decisions
+
+The previous mount logged success without a guest font open. The upstream localization tool also hides the archive member. Supply the converted Latin font through the verified packed read path to cover archive-first loading while leaving disk resources unchanged. A missing map could be a separate fault. Do not treat font access as visual acceptance.
+
+Low uses the existing narrow HDR renderer mode experimentally. It lacks alpha and reduces precision. Check lighting, blending and effects against Balanced before enabling more broadly. Avoid blind shader skips and retain a hard cap of 256 draws even when the previous frame qualifies for larger batches.

@@ -33,3 +33,9 @@ Build 14 applies the selected GPU preset via ReXGlue command-line flags after la
 The build verifies resource part 1 and the embedded Latin font, converts the three Latin faces to DefineFont2 and preserves the icon face. The SDK mounts dm/art/hud under the read-only game device after disk indexing when no loose hud directory exists. A successful mount alone cannot prove guest use.
 
 Low and Performance select bilinear presentation. Active passes may extend from 128 to 256 draws after 1,200 scene draws. Explicit submissions remain intact. The optional packed BC1 path requires non-native decoding, 1555 support and a single 2D layer at least 256 by 256 with at least four levels. Driver support is checked at cache initialization. Single-channel textures with one level have exact per-frame hashing and separate bounded upload budgets for movie planes and other masks.
+
+## Build 16
+
+The launcher verifies the table and Latin font ranges in game/00art.rcf and the converted bundle font. The read-only game device substitutes the big-endian size and the new font in returned spans after read-ahead, preload and direct reads. Offset and all other entries stay fixed. A disabled or mismatched view returns original bytes. Memory-mapped reads bypass this hook.
+
+Full attachment clears use a render-pass load action. Partial clears retain the original explicit clear. Low and Performance use the existing fragment color-copy path with compute fallback. Low requests R11G11B10 with attachment, filtering, blend and transfer checks. It also samples render passes once in 16 frames. Timing on translated Metal command buffers is approximate.

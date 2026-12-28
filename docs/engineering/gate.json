@@ -1,5 +1,5 @@
 {
-  "candidate": "Prototype X 1.1.1 build 15",
+  "candidate": "Prototype X 1.2.0 build 16",
   "acceptance": "Readable menus, map and HUD, normal video colors and smoother repeated gameplay without crashes on both graphics paths",
   "critical": true,
   "author": "Codex",
@@ -21,13 +21,13 @@
       "command": "python -m unittest discover -s tests -v",
       "exit": 0,
       "result": "pass",
-      "evidence": "Windows passed 156 of 165 with 9 skips. Offline staging and Latin font conversion passed."
+      "evidence": "Windows passed 158 of 167 with nine skips. Offline staging and full-archive C++ read simulation passed."
     },
     {
       "name": "review",
       "reviewer": "independent_reviewer",
       "result": "pass",
-      "evidence": "Independent reviewer caught mutable BC1 format selection and incorrect red expectation. Both corrected and retested."
+      "evidence": "Independent reviewer flagged stale font state on retry. Added a live enablement guard and reran staging and regression tests."
     },
     {
       "name": "device",
