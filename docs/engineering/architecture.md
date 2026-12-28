@@ -47,3 +47,9 @@ tools/apple_scene.py operates on the isolated generated copy after identity veri
 ## Scene shader changes after build 17
 
 The native renderer tags unsigned pixel fetch slots 0 through 10 in modification bits 53 through 63 for depth or stencil scenes at guest pitch 1840 with sign specialization enabled. Classification uses the same post-swizzle sign byte as the draw setup key. The prewarm version advances to 2. Both descriptor creation and refresh reuse unsigned views in the marked pixel slots. The descriptor cache key includes the slot mask. Descriptor order remains unchanged. The translator emits a direct sample for ordinary non-stacked fetches in these slots and retains coordinate, gradient, swizzle and exponent operations. Vertex sampling, computed LOD, stacked filtering and nonzero sign bytes retain the generic shader code.
+
+## Menu text investigation after build 17
+
+The HUD loads fonts_latin.gfx. The start, save, pause, controls, list and frame movies also import symbols from gfxfontlib.swf. The main menu imports the controls movie. The packed gfxfontlib.gfx exports TitleFont as 1, SubtitleFont as 2 and BodyFont as 3, different from the HUD font IDs. Convert both while preserving exports and extra library characters. The launcher checks both source and replacement hashes on every non-BC preset. Custom loose HUD data and native BC remain untouched. Only the two payload spans and big-endian size fields in read buffers can change.
+
+The frontend text fragment program uses vertex alpha times slot 0 texture alpha followed by a multiply and add. tools/apple_glyphs.py targets this program and bounded unsigned single-channel masks. It checks content on each matching draw, isolates memo and image keys, bypasses stale resolve aliases and stages glyph coverage as RGBA before returning. Both declared views use the same validated mask. Other programs retain normal cache and streaming behavior. No text is translated.

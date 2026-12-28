@@ -1,5 +1,5 @@
 {
-  "candidate": "Prototype X shader source after build 17",
+  "candidate": "Prototype X menu source after build 17",
   "acceptance": "Readable menus, map and HUD, normal video colors and smoother repeated gameplay without crashes on both graphics paths",
   "critical": true,
   "author": "Codex",
@@ -21,18 +21,18 @@
       "command": "python -m unittest discover -s tests -v",
       "exit": 0,
       "result": "pass",
-      "evidence": "164 passes, nine skips. Offline staging and isolated C++ selection and sample checks passed."
+      "evidence": "166 passed, nine skipped. Verified archive readback, both font mappings, text shader eligibility and offline staging."
     },
     {
       "name": "review",
       "reviewer": "independent_reviewer",
-      "result": "skip",
-      "evidence": "Initial independent review covered shader selection. Follow-up review of descriptor reuse unavailable."
+      "result": "pass",
+      "evidence": "Independent review caught an upload submission lifetime issue and stale same-frame views. Both corrected and reviewed again."
     },
     {
       "name": "device",
       "result": "skip",
-      "evidence": "Build 17 still lacks labels. New shader code has no on-device measurements."
+      "evidence": "No device test of the revised exported fonts, glyph atlas or draw path."
     }
   ]
 }

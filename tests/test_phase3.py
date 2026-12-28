@@ -31,23 +31,34 @@ class PhaseThree(unittest.TestCase):
 #include <vector>
 """ + ARCHIVE_VIEW + """
 int main() {
-  std::vector<uint8_t> font(101857), buf(101861, 0xCC);
+  std::vector<uint8_t> font(101857), library(116820, 0x4D), buf(101861, 0xCC);
   for (size_t i = 0; i < font.size(); ++i) font[i] = uint8_t(i*17);
   for (size_t i = 0; i < 4; ++i)
-    assert(PXFontView(buf.data()+i+1, 6944+i, 1, font) == 1);
+    assert(PXFontView(buf.data()+i+1, 6944+i, 1, font, library) == 1);
   assert(buf[0] == 0xCC && buf[5] == 0xCC);
   assert(buf[1] == 0 && buf[2] == 1 && buf[3] == 0x8d && buf[4] == 0xe1);
   for (size_t step : {1u, 2048u, 65536u, 131072u}) {
     std::fill(buf.begin(), buf.end(), 0xCC);
     for (size_t i = 0; i < buf.size(); i += step)
-      PXFontView(buf.data()+i, 34228222+i, std::min(step, buf.size()-i), font);
+      PXFontView(buf.data()+i, 34228222+i, std::min(step, buf.size()-i), font, library);
     assert(std::equal(font.begin(), font.end(), buf.begin()+2));
     assert(buf.front() == 0xCC && buf[1] == 0xCC && buf[101859] == 0xCC && buf.back() == 0xCC);
   }
-  assert(!PXFontView(buf.data(), SIZE_MAX, 8, font));
-  assert(!PXFontView(buf.data(), 34228224, 0, font));
+  assert(!PXFontView(buf.data(), SIZE_MAX, 8, font, library));
+  assert(!PXFontView(buf.data(), 34228224, 0, font, library));
+  assert(PXFontView(buf.data(), 1340, 4, font, library) == 8);
+  assert(buf[0] == 0 && buf[1] == 1 && buf[2] == 0xc8 && buf[3] == 0x54);
+  std::vector<uint8_t> both(34359296 - 34228224 + library.size() + 2, 0xCC);
+  assert(PXFontView(both.data(), 34228223, both.size(), font, library) == 18);
+  assert(both[0] == 0xCC && both[1 + font.size()] == 0xCC && both.back() == 0xCC);
+  assert(std::equal(library.begin(), library.end(), both.end() - library.size() - 1));
+  assert(PXFontView(buf.data(), 34359296 + library.size() - 1, 2, font, library) == 16);
+  assert(buf[0] == 0x4D && buf[1] == 1);
+  library.pop_back();
+  assert(!PXFontView(buf.data(), 6944, 8, font, library));
+  library.push_back(0);
   font.pop_back();
-  assert(!PXFontView(buf.data(), 6944, 8, font));
+  assert(!PXFontView(buf.data(), 6944, 8, font, library));
 }
 """, encoding="utf8")
             flags = (["/nologo", "/std:c++17", "/O2", "/Fe:"+str(exe)]

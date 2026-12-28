@@ -283,7 +283,8 @@ def stage_textures(prototype, diffs):
     target = prototype / "src/native/native_textures.cpp"
     raw = target.read_bytes()
     before = raw.decode("utf8").replace("\r\n", "\n")
-    after = texture_source(before)
+    import apple_glyphs
+    after = apple_glyphs.textures(texture_source(before))
     header = Path(__file__).resolve().parents[1] / "ios/source-port/PrototypeBC.h"
     shutil.copyfile(header, target.with_name(header.name))
     target.write_text(after, encoding="utf8", newline="\n")

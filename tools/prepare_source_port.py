@@ -761,6 +761,8 @@ static bool RexSwitchSetCurrentThreadMask(uint32_t) { return false; }
     # The pinned SDK already implements point/rectangle VS expansion. Connect
     # its actual index-loading contract instead of inserting tessellation.
     from apple_textures import stage_textures
+    import apple_glyphs
+    overlays.append(apple_glyphs.stage_header(prototype, diffs))
     overlays.append(stage_textures(prototype, diffs))
     from apple_native_fixes import renderer_source
     from apple_phase2 import gpu_source
@@ -768,7 +770,7 @@ static bool RexSwitchSetCurrentThreadMask(uint32_t) { return false; }
     from apple_scene import renderer as scene_renderer
     after = scene_renderer(tile_source(gpu_source(renderer_source(after))))
     import apple_shaders
-    after = apple_shaders.renderer(after)
+    after = apple_glyphs.renderer(apple_shaders.renderer(after))
     shutil.copyfile(ROOT / "ios/source-port/PrototypePrimitiveIndices.h",
                     prototype / "src/native/PrototypePrimitiveIndices.h")
     renderer.write_text(after, encoding="utf8", newline="\n")

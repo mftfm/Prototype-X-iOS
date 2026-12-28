@@ -36,7 +36,7 @@ class SceneTests(unittest.TestCase):
 
     def test_profile_safety(self):
         source = (ROOT / "ios/source-port/PrototypeSDLMain.mm").read_text(encoding="utf8")
-        self.assertIn("!bc && graphics.width <= 800 && PXEnablePackedFont", source)
+        self.assertIn("!bc && PXEnablePackedFont", source)
         self.assertLess(source.index("if (graphics.width <= 800)"), source.index("--proto_apple_single_sample=true"))
         self.assertNotIn("--p2_native_msaa=true", source)
         with self.assertRaises(ValueError):

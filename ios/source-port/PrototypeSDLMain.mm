@@ -438,7 +438,7 @@ static bool SDLCALL GameWindowShown(void *, SDL_Event *event) {
     return true;
 }
 
-// Verify both source ranges before enabling the in-memory RCF view. No writes
+// Verify the table and both source fonts before enabling the in-memory RCF view. No writes
 // to the original archive, no second 162 MB file, no patched disk cache.
 static bool PXCheckRange(FILE *file, long offset, size_t count, const char *digest) {
     std::vector<unsigned char> data(count);
@@ -460,7 +460,9 @@ static bool PXEnablePackedFont(NSURL *documents, NSString *art) {
     const bool match = PXCheckRange(source, 60, 16332,
         "f1ea22769be9c4a9fe9a238c1241289f73f200e88804c1101a6e8349688160c5") &&
         PXCheckRange(source, 34228224, 130610,
-        "496c12a9072105a2e9552970ca84d8e46a0d5f12daaeb33bc22d47b7dc79026c");
+        "496c12a9072105a2e9552970ca84d8e46a0d5f12daaeb33bc22d47b7dc79026c") &&
+        PXCheckRange(source, 34359296, 145126,
+        "5844753c86f8031d692851a11c633627219d39441a4a04df72daf701cf6d5d9d");
     fclose(source);
     if (!match) return false;
     NSString *font = [art stringByAppendingPathComponent:@"hud/fonts_latin.gfx"];
@@ -469,7 +471,14 @@ static bool PXEnablePackedFont(NSURL *documents, NSString *art) {
     const bool valid = PXCheckRange(asset, 0, 101857,
         "0a7fa72305af0f0d17b02c64c693751abb04bdb341d7c5f4e68358e02a018ede");
     fclose(asset);
-    return valid && setenv("PROTOTYPE_RCF_FONT", font.fileSystemRepresentation, 1) == 0;
+    if (!valid) return false;
+    NSString *library = [art stringByAppendingPathComponent:@"hud/gfxfontlib.gfx"];
+    asset = fopen(library.fileSystemRepresentation, "rb");
+    if (!asset) return false;
+    const bool exportsValid = PXCheckRange(asset, 0, 116820,
+        "a705b192cfeff8f0eed039638746b25912c0173557e3e3eb3fc769fe0c999d46");
+    fclose(asset);
+    return exportsValid && setenv("PROTOTYPE_RCF_FONT", font.fileSystemRepresentation, 1) == 0;
 }
 
 static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
@@ -529,7 +538,7 @@ static int SDLCALL PrototypeSDLMain(int argc, char **argv) {
             const bool bc = gpu && gpu.supportsBCTextureCompression;
             // Preserve the original archive and fonts on the native BC path.
             const auto graphics = PrototypeGraphics(selection.UTF8String, bc);
-            if (!bc && graphics.width <= 800 && PXEnablePackedFont(documents, art))
+            if (!bc && PXEnablePackedFont(documents, art))
                 setenv("PROTOTYPE_UI_ART", art.fileSystemRepresentation, 1);
             fprintf(stderr, "[apple-ui] original_font=%d\n", !getenv("PROTOTYPE_RCF_FONT"));
             arguments.emplace_back("--proto_render_width=" + std::to_string(graphics.width));

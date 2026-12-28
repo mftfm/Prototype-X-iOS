@@ -55,6 +55,13 @@ class TextureTests(unittest.TestCase):
             self.assertLess(text.index("im.reap_thread.join()"), text.index("im.pool_blocks.clear()"))
             self.assertLess(text.index("im.textures.clear()"), text.index("im.pool_blocks.clear()"))
             self.assertIn("[apple-textures]", text)
+            self.assertIn("!glyph_mask && memo.view", text)
+            self.assertIn("!glyph_mask && checked.frame == im.frame", text)
+            self.assertIn("!glyph_mask && base_page && fetch_info", text)
+            self.assertIn("bool force_upload_now = glyph_mask", text)
+            self.assertIn("if (glyph_mask) key.format |= 0x20000000u", text)
+            self.assertIn("RunUntile(*job);", text)
+            self.assertIn("bool white_mask = glyph_alpha ||", text)
 
     def test_blocks(self):
         compiler = shutil.which("clang++") or shutil.which("g++") or shutil.which("cl")

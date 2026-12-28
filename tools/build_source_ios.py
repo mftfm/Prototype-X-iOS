@@ -142,7 +142,7 @@ def build(args):
     if output.exists():
         raise ValueError("Source build output must be a fresh directory")
     from latin_font import build_font
-    latin = build_font(ROOT)
+    latin, library = build_font(ROOT)
     output.mkdir(parents=True)
     logs, stage, build_dir = output / "logs", output / "staged", output / "build"
     sdk = run(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"])
@@ -207,6 +207,7 @@ def build(args):
     hud = dm / "art/hud"
     hud.mkdir(parents=True)
     (hud / "fonts_latin.gfx").write_bytes(latin)
+    (hud / "gfxfontlib.gfx").write_bytes(library)
     shutil.copyfile(ROOT / "ios/resources/PrototypeData.manifest.json", dm / "PrototypeData.manifest.json")
     shutil.copyfile(ROOT / "ios/config/prototype.toml", dm / "prototype.toml")
     notices = dm / "notices"

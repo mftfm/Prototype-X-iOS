@@ -35,7 +35,9 @@ def font_mount(text):
 
 def font_open(text):
     anchor = "  *out_file = new HostPathFile(desired_access, this, std::move(file_handle));"
-    return once(text, anchor, """  if (name() == "fonts_latin.gfx") {
+    return once(text, anchor, """  if (name() == "gfxfontlib.gfx") {
+    REXFS_WARN("[apple-ui] guest opened exported menu fonts");
+  } else if (name() == "fonts_latin.gfx") {
     static const bool recorded = [] {
       REXFS_WARN("[apple-ui] guest opened Latin font");
       return true;
