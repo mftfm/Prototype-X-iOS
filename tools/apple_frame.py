@@ -299,13 +299,16 @@ def warmup(text):
     # Keep the loader's phase-one shader ownership rules. Jobs consume only
     # handles after their layouts are ready. Keep at most two workers, and
     # join before destroying any of the temporary layouts or geometry modules.
+    anchor = "  rex::thread::set_current_thread_name(\"GPU prewarm\");"
+    text = once(text, anchor, anchor + "\n" + WARM_ORDER)
     anchor = "  std::mutex prewarm_mutex;"
     text = once(text, anchor, anchor + """
   std::condition_variable px_warm_ready;
   std::unordered_set<uint64_t> px_foreground, px_compiling;
   uint32_t px_joined = 0, px_cold = 0;""")
     anchor = "  if (pending_pipelines.count(hash)) {"
-    text = once(text, anchor, """  if (prewarm_thread.joinable() && prewarm_key_hashes.count(hash)) {
+    text = once(text, anchor, """  if (prewarm_thread.joinable() && (prewarm_key_hashes.count(hash) ||
+      key.ps_hash == UINT64_C(0x79CD7A11F5EF092E))) {
     // A hit can arrive between DrainPrewarmed and this lock. Serialize claims,
     // never Vulkan calls. No draw is dropped on a miss or on a worker failure.
     std::unique_lock<std::mutex> lock(prewarm_mutex);
@@ -369,3 +372,43 @@ WARM_WORKERS = """  std::atomic<size_t> next_job{0};
   build();
   if (helper.joinable()) helper.join();
   const uint32_t created = created_count.load();"""
+
+
+# Only reorder the worker's private queue. Never guess a color mode for a
+# legacy key, and leave the full persistent list available for preset changes.
+WARM_ORDER = """  using WarmMod = SpirvShaderTranslator::Modification;
+  auto scene_export = [](const PipelineKey& key) {
+    return bool(key.ps_modification & WarmMod::kFSINoDepthLateInterlock);
+  };
+  if (!single_scene) {
+    keys.erase(std::remove_if(keys.begin(), keys.end(), scene_export), keys.end());
+  }
+  // Legacy caches only know the generic glyph program. Predict neutral
+  // companions locally, never replace a key. The draw must independently
+  // select the identical full key before a predicted pipeline can be used.
+  constexpr uint64_t text_hash = UINT64_C(0x79CD7A11F5EF092E);
+  if (specialize_signs) {
+    const size_t existing = keys.size();
+    unsigned extra = 0;
+    for (size_t i = 0; i < existing && extra < 8; ++i) {
+      auto candidate = keys[i];
+      if (candidate.ps_hash != text_hash || (candidate.ps_modification & WarmMod::kPlainMask) ||
+          (candidate.texture_signs[0] & 255u)) continue;
+      candidate.ps_modification |= WarmMod::PlainSlot(0);
+      if (std::none_of(keys.begin(), keys.end(), [&](const PipelineKey& other) {
+            return std::memcmp(&candidate, &other, sizeof(candidate)) == 0;
+          })) {
+        keys.push_back(candidate);
+        ++extra;
+      }
+    }
+  }
+  auto priority = [&](const PipelineKey& key) {
+    if (key.ps_hash == UINT64_C(0x79CD7A11F5EF092E)) return 0;
+    if (!key.depth_format) return 1;
+    if (scene_export(key)) return 2;
+    return 3;
+  };
+  std::stable_sort(keys.begin(), keys.end(), [&](const PipelineKey& a, const PipelineKey& b) {
+    return priority(a) < priority(b);
+  });"""

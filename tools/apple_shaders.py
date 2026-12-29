@@ -28,10 +28,14 @@ static uint32_t AppleSampleClass(const xenos::xe_gpu_texture_fetch_t& fetch) {
 """
 
 
-SELECT = """  if (specialize_signs && ps && surface_info.surface_pitch == 1840 &&
-      (depth_control.z_enable || depth_control.stencil_enable)) {
+SELECT = """  // The recorded Scaleform text shader samples only slot zero's alpha.
+  // Its unsigned neutral path needs no speculative signed fetch or conversion.
+  const bool text_sample = ps && ps->ucode_data_hash() == UINT64_C(0x79CD7A11F5EF092E);
+  if (specialize_signs && ps && (text_sample || (surface_info.surface_pitch == 1840 &&
+      (depth_control.z_enable || depth_control.stencil_enable)))) {
     // Same analyzed bindings and sample class as the draw setup cache.
     for (const auto& b : ps->texture_bindings()) {
+      if (text_sample && b.fetch_constant != 0) continue;
       if (b.fetch_instr.opcode != rex::graphics::ucode::FetchOpcode::kTextureFetch ||
           b.fetch_instr.dimension == xenos::FetchOpDimension::k3DOrStacked) continue;
       const auto bit = SpirvShaderTranslator::Modification::PlainSlot(b.fetch_constant);

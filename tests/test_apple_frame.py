@@ -98,8 +98,27 @@ int main() {
 #include <unordered_set>
 #include <vector>
 using VkPipeline = unsigned;
+struct SpirvShaderTranslator {
+  struct Modification {
+    static constexpr uint64_t kFSINoDepthLateInterlock=1ull<<49, kPlainMask=~0ull<<53;
+    static constexpr uint64_t PlainSlot(unsigned n) {return 1ull<<(53+n);}
+  };
+};
+struct PipelineKey { uint64_t ps_hash, ps_modification; unsigned depth_format; unsigned texture_signs[1]{}; };
+void order_test(bool single_scene) {
+  bool specialize_signs=true;
+  constexpr auto flag=1ull<<49;
+  std::vector<PipelineKey> keys={{1,0,1},{2,flag,1},{3,0,0},{0x79CD7A11F5EF092Eull,0,1},{4,0,1}};
+""" + apple_frame.WARM_ORDER + r"""
+  assert(keys.size()==(single_scene?6:5));
+  assert(keys[0].ps_hash==0x79CD7A11F5EF092Eull && keys[2].ps_hash==3);
+  assert(keys[1].ps_hash==keys[0].ps_hash && keys[1].ps_modification==(1ull<<53));
+  assert(keys[3].ps_hash==(single_scene?2:1));
+  assert(keys[keys.size()-2].ps_hash==1 && keys.back().ps_hash==4);
+}
 struct Job { unsigned hash; };
 int run_jobs(bool stopped) {
+  order_test(stopped);
   std::atomic<bool> prewarm_stop{stopped};
   std::atomic<unsigned> prewarm_completed_count{0};
   std::vector<std::pair<unsigned, unsigned>> prewarm_completed;

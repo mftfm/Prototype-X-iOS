@@ -51,6 +51,8 @@ struct Binding {
 };
 struct Shader {
     std::vector<Binding> bindings;
+    uint64_t hash = 0;
+    uint64_t ucode_data_hash() const { return hash; }
     const auto& texture_bindings() const { return bindings; }
 };
 struct Registers {
@@ -113,7 +115,15 @@ int main() {
     }
     Shader mixed{{{0,{Op::kTextureFetch,Dim::k2D},true},
                   {10,{Op::kTextureFetch,Dim::k2D},true}}};
+    Shader glyph=mixed;
+    glyph.hash=UINT64_C(0x79CD7A11F5EF092E);
+    assert(select_slots(&glyph,r,true,640,false)==Mod::PlainSlot(0));
+    assert(!select_slots(&glyph,r,false,640,false));
+    r.slots[0].lod_bias=1;
+    assert(!select_slots(&glyph,r,true,640,false));
+    r.slots[0]={};
     r.slots[0].signs=255;
+    assert(!select_slots(&glyph,r,true,640,false));
     assert(select_slots(&mixed,r)==Mod::PlainSlot(10));
     r.slots[0].signs=0;
     assert(select_slots(&mixed,r)==(Mod::PlainSlot(0)|Mod::PlainSlot(10)));

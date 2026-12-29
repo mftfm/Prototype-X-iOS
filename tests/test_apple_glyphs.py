@@ -85,6 +85,18 @@ int main() {
   PXGlyphGeometry g;
   for (int i=0;i<3;++i) g.observe(vertex,light);
   assert(g.recover(sentinel) && g.alpha==128 && g.u==0.5f && g.v==0.25f);
+  float uv[4];
+  g.bounds(uv);
+  assert(uv[0]==0.5f && uv[2]==0.5f && uv[1]==0.25f && uv[3]==0.25f);
+  auto batch=g;
+  vertex[3]=0x3e000000;
+  vertex[4]=0x3f400000;
+  batch.observe(vertex,light);
+  batch.bounds(uv);
+  assert(uv[0]==0.125f && uv[1]==0.25f && uv[2]==0.5f && uv[3]==0.75f);
+  batch.invalid=true;
+  batch.bounds(uv);
+  assert(uv[0]>uv[2]);
   sentinel[3]=1;
   assert(!g.recover(sentinel));
   sentinel[1]=std::numeric_limits<float>::quiet_NaN();

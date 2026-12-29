@@ -13,6 +13,9 @@ def stage_header(prototype, diffs):
     patched = once(source, anchor, anchor[:-2] + ", bool glyph_mask = false);")
     anchor = "UploadTarget& upload, VkImageView null_view);"
     patched = once(patched, anchor, anchor[:-2] + ", bool glyph_mask);")
+    patched = once(patched, "struct UploadTarget {", """struct UploadTarget {
+  // Normalized bounds of the live indexed text batch, only for diagnostics.
+  float glyph_uv[4] = {1, 1, 0, 0};""")
     target.write_text(patched, encoding="utf8", newline="\n")
     patch = diffs / "prototype-glyph-upload.patch"
     patch.write_text("".join(difflib.unified_diff(source.splitlines(True), patched.splitlines(True),
@@ -50,6 +53,15 @@ struct PXGlyphGeometry {
   uint32_t count = 0, rejected = 0, alpha = 0;
   bool invalid = false;
   float u = 0, v = 0;
+  float u0 = 1, v0 = 1, u1 = 0, v1 = 0;
+  void bounds(float* out) const {
+    if (!count || invalid) {
+      out[0] = out[1] = 1;
+      out[2] = out[3] = 0;
+      return;
+    }
+    out[0] = u0; out[1] = v0; out[2] = u1; out[3] = v1;
+  }
   static bool finite(float x) {
     uint32_t bits;
     std::memcpy(&bits, &x, sizeof(bits));
@@ -65,6 +77,9 @@ struct PXGlyphGeometry {
       invalid = true;
       return;
     }
+    if (!count) { u0 = u1 = u; v0 = v1 = v; }
+    u0 = std::min(u0, u); v0 = std::min(v0, v);
+    u1 = std::max(u1, u); v1 = std::max(v1, v);
     alpha = std::max(alpha, words[2] >> 24);
     ++count;
     float dx = x - light[0], dy = y - light[1], dz = -light[2];
@@ -123,6 +138,9 @@ def geometry(text):
           glyph.observe(data, light);
         }
       }""")
+    anchor = "  upload.submission = submission_number;\n  const VulkanShader* stage_shaders[2] = {vs, ps};"
+    text = once(text, anchor, """  if (glyph_mask) glyph.bounds(upload.glyph_uv);
+""" + anchor)
     anchor = "  if (Reusable(last_vs_float, owner->vs_float_generation_, vs)) {"
     text = once(text, anchor, anchor.replace("if (", "if (!glyph_geometry && "))
     anchor = "    last_vs_float = {submission_number, owner->vs_float_generation_, vs, frame, vs_float_offset};"
@@ -232,11 +250,20 @@ def textures(text):
       if (im.glyph_reports < 6) {
         ++im.glyph_reports;
         const size_t stride = glyph_alpha ? 4 : 1;
-        size_t visible = 0;
-        for (size_t i = stride - 1; i < size_t(width) * height * stride; i += stride)
-          visible += staging[i] != 0;
-        REXLOG_WARN("[apple-glyph] staged={}x{} nonzero={} rgba={}",
-                    width, height, visible, glyph_alpha);
+        size_t visible = 0, inside = 0;
+        const auto* uv = upload.glyph_uv;
+        const bool bounded = uv[0] >= 0 && uv[1] >= 0 && uv[2] <= 1 && uv[3] <= 1 &&
+                             uv[0] <= uv[2] && uv[1] <= uv[3];
+        for (size_t i = 0; i < size_t(width) * height; ++i) {
+          if (!staging[(i + 1) * stride - 1]) continue;
+          ++visible;
+          // Only count nonzero texels whose centers lie in the batch bounds.
+          const float x = float(i % width) + 0.5f, y = float(i / width) + 0.5f;
+          inside += bounded && x >= uv[0]*width && x <= uv[2]*width &&
+                               y >= uv[1]*height && y <= uv[3]*height;
+        }
+        REXLOG_WARN("[apple-glyph] staged={}x{} nonzero={} rgba={} bounded={} in_bounds={}",
+                    width, height, visible, glyph_alpha, bounded, inside);
       }
     } else {
       im.EnqueueUpload([job]() { RunUntile(*job); });

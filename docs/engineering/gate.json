@@ -14,7 +14,7 @@
       "name": "build",
       "command": "python -u tools/build_source_ios.py --generated \"$RUNNER_TEMP/prototype-codegen\" --output out/source-ios",
       "result": "skip",
-      "evidence": "Offline staging only. No Xcode build or IPA for this revision."
+      "evidence": "Local preflight passed. Encrypted CI build requested. Xcode and IPA result unverified."
     },
     {
       "name": "regression",
