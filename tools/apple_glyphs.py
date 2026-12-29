@@ -42,6 +42,111 @@ SELECT = """  const bool text_program = active_ps &&
 """
 
 
+# The recorded frontend VS reads float2 XY, unorm8 RGBA and float2 UV
+# from VF95. It redirects vertices outside c4's light sphere to c5. Keep
+# the WVP and all raster state, including stencil, intact.
+GEOMETRY = r"""
+struct PXGlyphGeometry {
+  uint32_t count = 0, rejected = 0, alpha = 0;
+  bool invalid = false;
+  float u = 0, v = 0;
+  static bool finite(float x) {
+    uint32_t bits;
+    std::memcpy(&bits, &x, sizeof(bits));
+    return (bits & 0x7f800000u) != 0x7f800000u;
+  }
+  void observe(const uint32_t* words, const float* light) {
+    float x, y;
+    std::memcpy(&x, words, 4);
+    std::memcpy(&y, words + 1, 4);
+    std::memcpy(&u, words + 3, 4);
+    std::memcpy(&v, words + 4, 4);
+    if (!finite(x) || !finite(y) || !finite(u) || !finite(v)) {
+      invalid = true;
+      return;
+    }
+    alpha = std::max(alpha, words[2] >> 24);
+    ++count;
+    float dx = x - light[0], dy = y - light[1], dz = -light[2];
+    if (std::sqrt(dx*dx + dy*dy + dz*dz) > 1.0f + light[3]) ++rejected;
+  }
+  bool recover(const float* sentinel) const {
+    return !invalid && alpha && count >= 3 && count == rejected &&
+        (!finite(sentinel[0]) || !finite(sentinel[1]) || !finite(sentinel[2]) ||
+         !finite(sentinel[3]) || sentinel[3] == 0.0f);
+  }
+};
+"""
+
+
+def geometry(text):
+    anchor = "  // Indices.\n  BeginRecording();"
+    text = once(text, anchor, """  const bool glyph_geometry = glyph_mask && !st.depth_control.z_enable && targets.color[0] &&
+      vs && vs->ucode_data_hash() == UINT64_C(0x74978A2FF1C5DB32) &&
+      ps == active_ps && vs->vertex_bindings().size() == 1 &&
+      vs->vertex_bindings()[0].fetch_constant == 95 && vs->vertex_bindings()[0].stride_words == 5;
+  PXGlyphGeometry glyph;
+""" + anchor)
+    # A rewritten dynamic text batch can share the previous draw's address,
+    # fetch registers and byte count. Preserve exact-content range reuse.
+    anchor = "    if (dma_base && !convert_fan && !convert_loop && !expand_vertex && !convert_quad) {"
+    text = once(text, anchor, anchor.replace("if (dma_base", "if (!glyph_geometry && dma_base"))
+    anchor = "      if (fetch_resolved_frame[fetch_index] == frame) {"
+    text = once(text, anchor, anchor.replace("if (", "if (!glyph_geometry && "))
+    anchor = """      RangeHash(known, source, bytes, address);
+      VertexRangeKey range_key = {address, bytes, known.hash, known.epoch, known.frame_local};"""
+    text = once(text, anchor, """      VertexRangeKey range_key = {};
+      if (glyph_geometry) {
+        range_key = {address, bytes, XXH3_64bits(source, bytes), 0, false};
+        vertex_hash_bytes += bytes;
+      } else {
+        RangeHash(known, source, bytes, address);
+        range_key = {address, bytes, known.hash, known.epoch, known.frame_local};
+      }""")
+    anchor = "      dword0 = (guest_dword0 & 0x3) | uint32_t(range_offset);"
+    text = once(text, anchor, anchor + """
+      if (glyph_geometry && fetch_index == 95 && (vs_constants.float_bitmap[0] & 63) == 63) {
+        float light[4];
+        std::memcpy(light, &r[rex::graphics::XE_GPU_REG_SHADER_CONSTANT_000_X + 16], sizeof(light));
+        const auto vf = r.GetVertexFetch(95);
+        const uint32_t base = r[rex::graphics::XE_GPU_REG_VGT_INDX_OFFSET];
+        const uint32_t lo = r[rex::graphics::XE_GPU_REG_VGT_MIN_VTX_INDX];
+        const uint32_t hi = r[rex::graphics::XE_GPU_REG_VGT_MAX_VTX_INDX];
+        for (uint32_t i = 0; i < guest_count; ++i) {
+          const uint32_t index = read_index(i);
+          if (reset_enabled && index == reset_index) continue;
+          const uint32_t vertex = std::min(hi, std::max(lo, (index + base) & 0xffffffu));
+          if (lo > hi || vertex >= bytes / 20) { glyph.invalid = true; break; }
+          uint32_t data[5];
+          std::memcpy(data, stream_mapping + range_offset + 20u * vertex, sizeof(data));
+          for (auto& value : data) value = xenos::GpuSwap(value, vf.endian);
+          glyph.observe(data, light);
+        }
+      }""")
+    anchor = "  if (Reusable(last_vs_float, owner->vs_float_generation_, vs)) {"
+    text = once(text, anchor, anchor.replace("if (", "if (!glyph_geometry && "))
+    anchor = "    last_vs_float = {submission_number, owner->vs_float_generation_, vs, frame, vs_float_offset};"
+    text = once(text, anchor, """    if (glyph_geometry && (vs_constants.float_bitmap[0] & 63) == 63) {
+      float sentinel[4];
+      std::memcpy(sentinel, last_float_out + 80, sizeof(sentinel));
+      const bool recover = glyph.recover(sentinel);
+      if (recover) {
+        // Only change this draw's private packed c4, never guest constants
+        // or a previously submitted buffer. c0..c3 still position the text.
+        const float unlit[4] = {0, 0, 0, 1.0e15f};
+        std::memcpy(last_float_out + 64, unlit, sizeof(unlit));
+      }
+      if (glyph_draws < 6) {
+        REXLOG_WARN("[apple-glyph] vertices={} invalid={} rejected={} recover={} max_alpha={} uv={},{}",
+                    glyph.count, glyph.invalid, glyph.rejected, recover, glyph.alpha, glyph.u, glyph.v);
+      }
+      last_vs_float = {};
+    } else {
+  """ + anchor + """
+    }""")
+    return text
+
+
 def renderer(text):
     text = once(text, "#include <chrono>", "#include <chrono>\n#include <cstdlib>")
     anchor = "  auto skip = [&](uint32_t reason) {\n    ++stats().draws_skipped;"
@@ -92,7 +197,8 @@ def renderer(text):
         anchor = "SlotView(binding.fetch_constant, binding.dimension,\n" + " " * indent + "needs_signed_view(stage, binding))"
         text = once(text, anchor, anchor[:-1] + ",\n" + " " * indent +
                     "glyph_mask && stage == 1 && binding.fetch_constant == 0)")
-    return text
+    text = once(text, "#include <cstring>", "#include <cstring>\n" + GEOMETRY)
+    return geometry(text)
 
 
 def textures(text):

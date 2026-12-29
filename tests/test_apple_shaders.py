@@ -133,6 +133,47 @@ int main() {
     assert(select_slots(&mixed,r)==(Mod::PlainSlot(0)|Mod::PlainSlot(10)));
 }
 """
+        code += r"""
+#include <vector>
+namespace spv { enum { OpDecorate=71, DecorationNoContraction=42 }; }
+struct TestMath {
+  struct Modification {
+    enum class DepthStencilMode { kEarlyHint, kNone };
+    struct { DepthStencilMode depth_stencil_mode; } pixel;
+    static constexpr uint64_t kFSINoDepthLateInterlock=1ull<<49, kPlainMask=~0ull<<53;
+    uint64_t value;
+  };
+  unsigned flags;
+  bool is_pixel_shader() const { return flags&1; }
+  bool implicit_early_z_write_allowed() const { return flags&2; }
+  TestMath& current_shader() { return *this; }
+  Modification GetSpirvShaderModification() {
+    return {{flags&4 ? Modification::DepthStencilMode::kEarlyHint : Modification::DepthStencilMode::kNone},
+       (flags&8 ? 1ull<<49 : 0) | (flags&16 ? 1ull<<53 : 0)};
+  }
+  void run(std::vector<unsigned int>& module_uints) {
+    bool edram_fragment_shader_interlock_=flags&32, is_depth_only_fragment_shader_=flags&64;
+""" + shaders.SCENE_MATH + r"""
+  }
+};
+int regression() {
+  std::vector<unsigned> original{0x07230203,0,0,0,0, 0x30047,7,42, 0x40047,8,33,42, 0x10000};
+  auto trimmed=original;
+  trimmed.erase(trimmed.begin()+5,trimmed.begin()+8);
+  for(unsigned f=0;f<128;++f) {
+    auto words=original;
+    TestMath{f}.run(words);
+    assert(words==(f==31 ? trimmed : original));
+    words=original;
+    words.back()=0x50001;
+    auto bad=words;
+    TestMath{f}.run(words);
+    assert(words==bad);
+  }
+  return 0;
+}
+int tested=regression();
+"""
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "shader.cpp"
             src.write_text(code, encoding="utf8")

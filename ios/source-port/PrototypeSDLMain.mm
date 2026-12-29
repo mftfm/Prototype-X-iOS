@@ -107,6 +107,11 @@ static void LogTaskMemory(void) {
 // Only the UIKit observer reads Foundation state. The render thread
 // consumes a small atomic value without creating Objective-C objects.
 static std::atomic<uint32_t> thermalLevel{0};
+static std::atomic<bool> memoryPressure{false};
+extern "C" bool PXConsumeMemoryWarning(void) {
+    return memoryPressure.exchange(false, std::memory_order_relaxed);
+}
+
 extern "C" uint32_t PXThermalState(void) {
     return thermalLevel.load(std::memory_order_relaxed);
 }
@@ -135,6 +140,7 @@ static void InstallMemoryDiagnostics(void) {
         warningObserver = [NSNotificationCenter.defaultCenter
             addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil
             queue:nil usingBlock:^(NSNotification *) {
+                memoryPressure.store(true, std::memory_order_relaxed);
                 fprintf(stderr, "[prototype-memory] iOS memory warning\n");
             }];
     }

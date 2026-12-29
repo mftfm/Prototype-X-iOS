@@ -33,6 +33,11 @@ class TextureTests(unittest.TestCase):
             self.assertEqual(text.count("info.format = host_format.unorm;"), 2)
             self.assertIn("signed_bc ? 0x80000000u", text)
             self.assertIn("if (im.native_bc)", text)
+            self.assertIn("pressure = PXConsumeMemoryWarning()", text)
+            self.assertIn("texture->last_used_frame <= completed_frame", text)
+            self.assertIn("b.free.begin()->second != pool_block_size", text)
+            self.assertIn("im.px_trim_frames == 28", text)
+            self.assertIn("else pool_blocks[block] = std::move(b);", text)
             for kind in ("565", "1555", "4444"):
                 self.assertIn(f"!im.pack{kind}", text)
                 self.assertIn(f"case Conversion::kExpand{kind}:", text)

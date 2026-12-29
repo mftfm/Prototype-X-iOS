@@ -90,6 +90,38 @@ int main() {
   assert(!compatible(nullptr,32,3,4,uuid));
 }
 """
+        code += r"""
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <unordered_set>
+#include <vector>
+using VkPipeline = unsigned;
+struct Job { unsigned hash; };
+int run_jobs(bool stopped) {
+  std::atomic<bool> prewarm_stop{stopped};
+  std::atomic<unsigned> prewarm_completed_count{0};
+  std::vector<std::pair<unsigned, unsigned>> prewarm_completed;
+  std::vector<Job> px_jobs;
+  for(unsigned i=1;i<=264;++i) px_jobs.push_back({i});
+  std::mutex prewarm_mutex;
+  std::condition_variable px_warm_ready;
+  std::unordered_set<unsigned> px_foreground{1,17,260}, px_compiling;
+  auto CreatePipeline=[](const Job& j){return j.hash==7 ? 0u : j.hash;};
+""" + apple_frame.WARM_WORKERS + r"""
+  assert(px_compiling.empty());
+  assert(prewarm_completed_count.load()==(stopped ? 0u : 261u));
+  assert(created==(stopped ? 0u : 260u));
+  std::unordered_set<unsigned> published;
+  for(auto [key,handle]:prewarm_completed) {
+    assert(!px_foreground.count(key) && published.insert(key).second);
+    assert(handle==key || (key==7 && !handle));
+  }
+  return 0;
+}
+int verified=run_jobs(false)+run_jobs(true);
+"""
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "policy.cpp"
             exe = Path(tmp) / "policy.exe"
@@ -97,6 +129,6 @@ int main() {
             src.write_text(code, encoding="utf8")
             args = (["/nologo", "/EHsc", "/std:c++17", "/I"+inc, str(src), "/Fe:"+str(exe)]
                     if Path(compiler).stem.lower() == "cl"
-                    else ["-std=c++17", "-I"+inc, str(src), "-o", str(exe)])
+                    else ["-std=c++17", "-pthread", "-I"+inc, str(src), "-o", str(exe)])
             subprocess.run([compiler, *args], cwd=tmp, check=True)
             subprocess.run([str(exe)], cwd=tmp, check=True)

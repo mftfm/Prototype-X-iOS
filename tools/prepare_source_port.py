@@ -37,6 +37,7 @@ SPEED_SHA256 = {
 }
 PATCHED_SDK_INPUTS = {
     "include/rex/graphics/pipeline/shader/spirv_translator.h": "f12a8f211d14a6bbf7ad49bbc9f8923d4cf573ea4a73346fc6fe12d500f81254",
+    "src/graphics/pipeline/shader/spirv_translator_rb.cpp": "8672700c2b27cb822daeb709040980f92e9bc7c3c0918e54155574082d82d447",
     "src/graphics/pipeline/shader/spirv_translator_fetch.cpp": "7093bca47d0728a1dcf7095d5aa8df43932d9e40907045508d66a6ba3f34d798",
     "src/filesystem/devices/host_path_file.cpp": "df27bb37e07b8d90f4b89ce49436d6cc8fa21b416f02e12aa93f52549e512fa1",
     "src/filesystem/devices/host_path_entry.cpp": "8a46a2716124457543549ee27bbf05ce4f6c5393739a0e7c1da71df131ab9e2e",
@@ -571,7 +572,10 @@ endif()
     import apple_shaders
     write("include/rex/graphics/pipeline/shader/spirv_translator.h", apple_shaders.header)
     write("src/graphics/pipeline/shader/spirv_translator_fetch.cpp", apple_shaders.fetch)
-    write("src/graphics/pipeline/shader/spirv_translator.cpp", translator_source)
+    from apple_scene import render_backend, fragment_interface
+    write("src/graphics/pipeline/shader/spirv_translator_rb.cpp", render_backend)
+    write("src/graphics/pipeline/shader/spirv_translator.cpp",
+          lambda source: apple_shaders.scene_math(fragment_interface(translator_source(source))))
     from apple_native_fixes import exception_source
     write("src/core/exception_handler_posix.cpp", exception_source)
 

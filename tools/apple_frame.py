@@ -186,7 +186,7 @@ def renderer(text):
       REXLOG_WARN("[apple-work] empty={} repeat_depth={} direct_rgba={} null_resolve={} deferred_draws={} inline_depth={}",
                   px_empty, px_duplicates, px_direct, px_null, px_deferred, px_inline_depth);
       px_empty = px_duplicates = px_direct = px_null = px_deferred = px_inline_depth = 0;""")
-    return cache(text)
+    return warmup(cache(text))
 
 
 def cache(text):
@@ -272,3 +272,100 @@ def bindings(text):
               dynamic ? d.offsets : nullptr);
         });
 """)
+
+
+def warmup(text):
+    # The driver's serialized MSL data is tens of MiB. Both queries and the
+    # allocation belong on the joined writer, not inside Swap. The cache uses
+    # Vulkan's default internal synchronization. Retry VK_INCOMPLETE next save.
+    begin = text.index("  size_t size = 0;", text.index("void Renderer::Impl::SaveDriverCache()"))
+    end = text.index("  driver_cache_writing = true;", begin)
+    snapshot = text[begin:end]
+    text = once(text, snapshot, "")
+    text = once(text, "driver_cache_writer = std::thread([this, data, path]() {",
+                "driver_cache_writer = std::thread([this, path]() {")
+    anchor = '    rex::thread::set_current_thread_name("GPU cache save");'
+    text = once(text, anchor, anchor + """
+    struct Finish {
+      std::atomic<bool>& flag;
+      ~Finish() { flag.store(false); }
+    } finish{driver_cache_writing};
+""" + "\n".join("  " + line for line in snapshot.splitlines()))
+    text = once(text, "      driver_cache_writing = false;\n      return;", "      return;")
+    text = once(text, "    driver_cache_writing = false;\n  });", "  });")
+    anchor = "  // Called before the guest runs, so the ring thread is not using the old one."
+    text = once(text, anchor, anchor + """
+  if (im.driver_cache_writer.joinable()) im.driver_cache_writer.join();""")
+    # Keep the loader's phase-one shader ownership rules. Jobs consume only
+    # handles after their layouts are ready. Keep at most two workers, and
+    # join before destroying any of the temporary layouts or geometry modules.
+    anchor = "  std::mutex prewarm_mutex;"
+    text = once(text, anchor, anchor + """
+  std::condition_variable px_warm_ready;
+  std::unordered_set<uint64_t> px_foreground, px_compiling;
+  uint32_t px_joined = 0, px_cold = 0;""")
+    anchor = "  if (pending_pipelines.count(hash)) {"
+    text = once(text, anchor, """  if (prewarm_thread.joinable() && prewarm_key_hashes.count(hash)) {
+    // A hit can arrive between DrainPrewarmed and this lock. Serialize claims,
+    // never Vulkan calls. No draw is dropped on a miss or on a worker failure.
+    std::unique_lock<std::mutex> lock(prewarm_mutex);
+    px_foreground.insert(hash);
+    if (px_compiling.count(hash)) {
+      ++px_joined;
+      px_warm_ready.wait(lock, [&] { return !px_compiling.count(hash); });
+    }
+    lock.unlock();
+    DrainPrewarmed();
+    auto ready = pipelines.find(hash);
+    if (ready != pipelines.end()) return ready->second;
+  }
+""" + anchor)
+    anchor = "  stats().pipeline_ns += NowNs() - pipeline_start;"
+    text = once(text, anchor, anchor + "\n  ++px_cold;")
+    anchor = "  uint32_t created = 0, skipped = 0;"
+    text = once(text, anchor, """  uint32_t skipped = 0;
+  std::vector<PipelineJob> px_jobs;
+  px_jobs.reserve(keys.size());""")
+    begin = text.index("    VkPipeline pipeline = CreatePipeline(job);", text.index("  px_jobs.reserve(keys.size());"))
+    end = text.index("  for (auto& [id, layout] : layouts)", begin)
+    text = once(text, text[begin:end], """    px_jobs.push_back(job);
+  }
+""" + WARM_WORKERS + """
+  REXLOG_WARN("[apple-warm] loaded={} prepared={} created={} elapsed_ms={}",
+              keys.size(), px_jobs.size(), created, (NowNs() - start) / 1000000);
+""")
+    anchor = "      narrow_passes = reduced_samples = 0;"
+    return once(text, anchor, anchor + """
+      REXLOG_WARN("[apple-warm] hits_total={} joined={} cold={} known={}",
+                  stats().prewarm_pipelines, px_joined, px_cold, prewarm_keys.size());
+      px_joined = px_cold = 0;""")
+
+
+WARM_WORKERS = """  std::atomic<size_t> next_job{0};
+  std::atomic<uint32_t> created_count{0};
+  auto build = [&] {
+    while (!prewarm_stop.load(std::memory_order_relaxed)) {
+      const auto i = next_job.fetch_add(1, std::memory_order_relaxed);
+      if (i >= px_jobs.size()) break;
+      const auto& job = px_jobs[i];
+      {
+        std::lock_guard<std::mutex> lock(prewarm_mutex);
+        if (px_foreground.count(job.hash)) continue;
+        px_compiling.insert(job.hash);
+      }
+      VkPipeline pipeline = CreatePipeline(job);
+      if (pipeline) ++created_count;
+      {
+        std::lock_guard<std::mutex> lock(prewarm_mutex);
+        prewarm_completed.emplace_back(job.hash, pipeline);
+        prewarm_completed_count.fetch_add(1, std::memory_order_release);
+        px_compiling.erase(job.hash);
+      }
+      px_warm_ready.notify_all();
+    }
+  };
+  std::thread helper;
+  if (px_jobs.size() >= 16) helper = std::thread(build);
+  build();
+  if (helper.joinable()) helper.join();
+  const uint32_t created = created_count.load();"""

@@ -19,9 +19,14 @@ class MenuShader(unittest.TestCase):
             self.skipTest("C++17 compiler required")
         code = r"""
 #include <cassert>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
 #include <cstdlib>
 #include <cstdint>
 #include "PrototypeBC.h"
+""" + apple_glyphs.GEOMETRY + r"""
 namespace xenos {
 enum class TextureFormat { k_8, k_8_A, k_8_B, k_8_8_8_8 };
 enum class FetchConstantType { kTexture, kInvalid };
@@ -74,6 +79,29 @@ int main() {
     prototype_bc::white_mask(coverage+x,0,pixel);
     assert(pixel[3]==coverage[x]);
   }
+  // The actual text VS uses a stride of five dwords in VF95.
+  float light[4] = {0,0,0,0}, sentinel[4] = {};
+  uint32_t vertex[5] = {0x41200000,0x40000000,0x80ffffff,0x3f000000,0x3e800000};
+  PXGlyphGeometry g;
+  for (int i=0;i<3;++i) g.observe(vertex,light);
+  assert(g.recover(sentinel) && g.alpha==128 && g.u==0.5f && g.v==0.25f);
+  sentinel[3]=1;
+  assert(!g.recover(sentinel));
+  sentinel[1]=std::numeric_limits<float>::quiet_NaN();
+  assert(g.recover(sentinel));
+  auto selected=g;
+  selected.invalid=true;
+  assert(!selected.recover(sentinel));
+  vertex[2]=0xffffff;
+  PXGlyphGeometry transparent;
+  for(int i=0;i<3;++i) transparent.observe(vertex,light);
+  assert(!transparent.recover(sentinel));
+  light[3]=100;
+  g.observe(vertex,light);
+  assert(g.rejected==3 && !g.recover(sentinel));
+  vertex[3]=0x7fc00000;
+  transparent.observe(vertex,light);
+  assert(transparent.invalid);
 }
 """
         with tempfile.TemporaryDirectory() as tmp:

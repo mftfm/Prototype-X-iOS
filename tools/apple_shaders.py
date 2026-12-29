@@ -196,3 +196,40 @@ def _neutral_sampling(text):
     stop = text.index("\n      }\n", start)
     bias = text[start:stop]
     return once(text, bias, "        if (!plain_sample) {\n" + indent(bias, "  ") + "\n        }")
+
+
+# The A15 Metal cache wraps NoContraction operations in clang::optnone
+# functions. Permit contraction in the Performance/Low early-Z scene only.
+# Keep the existing operand guards, types and all non-arithmetic decorations.
+SCENE_MATH = """  if (!is_depth_only_fragment_shader_ && is_pixel_shader() &&
+      !edram_fragment_shader_interlock_ && current_shader().implicit_early_z_write_allowed() &&
+      GetSpirvShaderModification().pixel.depth_stencil_mode ==
+          Modification::DepthStencilMode::kEarlyHint &&
+      (GetSpirvShaderModification().value & Modification::kFSINoDepthLateInterlock) &&
+      (GetSpirvShaderModification().value & Modification::kPlainMask)) {
+    auto compact = [](std::vector<unsigned int>& words) {
+      // Validate before rewriting so malformed input is never partly modified.
+      if (words.size() < 5 || words[0] != 0x07230203u) return;
+      for (size_t i = 5; i < words.size();) {
+        const auto count = words[i] >> 16;
+        if (!count || count > words.size() - i) return;
+        i += count;
+      }
+      size_t out = 5;
+      for (size_t i = 5; i < words.size();) {
+        const auto count = words[i] >> 16;
+        if (!(count == 3 && (words[i] & 65535u) == uint32_t(spv::OpDecorate) &&
+              words[i + 2] == uint32_t(spv::DecorationNoContraction))) {
+          for (unsigned j = 0; j < count; ++j) words[out++] = words[i + j];
+        }
+        i += count;
+      }
+      words.resize(out);
+    };
+    compact(module_uints);
+  }"""
+
+
+def scene_math(text):
+    anchor = "  builder_->dump(module_uints);"
+    return once(text, anchor, anchor + "\n" + SCENE_MATH)

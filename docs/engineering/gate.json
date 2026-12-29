@@ -1,5 +1,5 @@
 {
-  "candidate": "Prototype X performance source after 05113b7",
+  "candidate": "Prototype X 1.2.0 build 18 source",
   "acceptance": "Readable menus, map and HUD, normal video colors and smoother repeated gameplay without crashes on both graphics paths",
   "critical": true,
   "author": "Codex",
@@ -14,20 +14,20 @@
       "name": "build",
       "command": "python -u tools/build_source_ios.py --generated \"$RUNNER_TEMP/prototype-codegen\" --output out/source-ios",
       "result": "skip",
-      "evidence": "Source-only request. No IPA build or Xcode validation."
+      "evidence": "Offline staging only. No Xcode build or IPA for this revision."
     },
     {
       "name": "regression",
-      "command": "python -m unittest discover -s tests -v",
+      "command": ".tools/deps-ci/Scripts/python.exe -m unittest discover -s tests -v",
       "exit": 0,
       "result": "pass",
-      "evidence": "171 passed and nine skipped. Offline staging of 157 units and isolated C++ policy, allocation, shader and rotate checks passed."
+      "evidence": "173 passed, nine skipped. Staged 157 units. See verification.md for coverage and platform limitations."
     },
     {
       "name": "review",
       "reviewer": "independent_reviewer",
       "result": "pass",
-      "evidence": "Independent review covered all performance overlays. Added transfer dependencies, query guards and shutdown wakeup and revised split policy. Rechecked staged source."
+      "evidence": "Independent source review covered warmup and shader arithmetic and found delayed pressure trimming. Added an earlier trim. Menu output still requires GPU validation."
     },
     {
       "name": "device",

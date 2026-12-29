@@ -7,7 +7,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from apple_scene import guest_source, renderer, word_rotates
+from apple_scene import (SCENE_EXPORT, fragment_interface, guest_source, render_backend,
+                         renderer, word_rotates)
 
 
 def rotate_expr(amount, mask):
@@ -16,6 +17,76 @@ def rotate_expr(amount, mask):
 
 
 class SceneTests(unittest.TestCase):
+    def test_fragment_export_variants(self):
+        interface = fragment_interface("  bool alpha_to_coverage_possible = !is_depth_only_fragment_shader_ && true;")
+        self.assertIn("!edram_fragment_shader_interlock_", interface)
+        self.assertIn("!host_no_coverage_mask && !is_depth_only_fragment_shader_", interface)
+        sample = """      if (edram_fragment_shader_interlock_) {
+        // Write the color to the target in the EDRAM only it was written on the
+      } else {
+        spv::Id is_gamma = builder_->createBinOp(
+            flags);
+        color_rgb = if_gamma.createMergePhi(color_rgb_gamma, color_rgb);
+      }"""
+        backend = render_backend(sample)
+        self.assertIn("!edram_fragment_shader_interlock_ && color_target_index == 0", backend)
+        self.assertIn("builder_->createStore(color, color_variable);\n        continue;", backend)
+        self.assertIn("if (static_rt0) {\n          color_rgb = LinearToPWLGamma(color_rgb, false);", backend)
+        self.assertEqual(backend.count("if_gamma.createMergePhi"), 1)
+        with self.assertRaises(ValueError):
+            render_backend("unknown backend")
+
+    def test_host_export_key(self):
+        compiler = shutil.which("clang++") or shutil.which("g++") or shutil.which("cl")
+        if not compiler:
+            self.skipTest("C++20 compiler required")
+        code = r"""
+#include <cassert>
+#include <cstdint>
+namespace xenos { enum class ColorRenderTargetFormat { linear, k_8_8_8_8_GAMMA }; }
+namespace reg {
+struct RB_COLOR_INFO { static constexpr unsigned rt_register_indices[]={1}; };
+struct RB_COLORCONTROL {};
+}
+struct SpirvShaderTranslator {
+  struct Modification {
+    static constexpr uint64_t kFSINoDepthLateInterlock = uint64_t(1) << 49;
+    static constexpr uint64_t kFSIFullDepthLateInterlock = uint64_t(1) << 50;
+  };
+};
+struct Registers {
+  bool alpha_to_mask_enable;
+  xenos::ColorRenderTargetFormat color_format;
+  template<class T> Registers Get(unsigned index=0) const { return *this; }
+};
+int main() {
+  for (unsigned i=0; i<256; ++i) {
+    bool single_scene = i&1;
+    struct { unsigned surface_pitch; } surface_info{(i&2) ? 1840u : 640u};
+    struct Shader { bool color; bool writes_color_target(unsigned index) {return color;} };
+    Shader shader{bool(i&8)};
+    auto* ps = (i&4) ? &shader : nullptr;
+    struct { bool z_enable, stencil_enable; } depth_control{bool(i&16), bool(i&32)};
+    Registers r{bool(i&64), xenos::ColorRenderTargetFormat(bool(i&128))};
+    constexpr uint64_t existing = 0xfff9ffffffffffffULL;
+    struct { uint64_t value; } ps_mod{existing};
+""" + SCENE_EXPORT + """
+    bool applies = (i&15)==15 && (i&48) && !(i&64);
+    uint64_t bits = applies ? ((i&128) ? 3 : 1) : 0;
+    assert(ps_mod.value == (existing | (bits << 49)));
+  }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "export.cpp"
+            exe = Path(tmp) / "export.exe"
+            src.write_text(code, encoding="utf8")
+            args = (["/nologo", "/std:c++20", str(src), "/Fe:" + str(exe)]
+                    if Path(compiler).stem.lower() == "cl" else
+                    ["-std=c++20", str(src), "-o", str(exe)])
+            subprocess.run([compiler, *args], cwd=tmp, check=True)
+            subprocess.run([str(exe)], cwd=tmp, check=True)
+
     def test_staged_guest_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

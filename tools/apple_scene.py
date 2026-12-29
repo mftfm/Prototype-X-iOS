@@ -100,7 +100,70 @@ extern "C" float px_ambient_default() {
             "word_rotates_narrow": narrow, "word_rotates_replicated": replicated}
 
 
+# Native uses host attachments, never the EDRAM interlock translator. Its two
+# unused FSI bits can therefore carry host-only export facts in the existing
+# shader, pipeline and prewarm keys. The backend checks the mode independently.
+SCENE_EXPORT = """  // RB_SURFACE_INFO, RB_COLOR_INFO and RB_COLORCONTROL are in
+  // Renderer::RegisterKinds' hashed context block (2000, 2001 and 2202).
+  if (single_scene && surface_info.surface_pitch == 1840 && ps &&
+      ps->writes_color_target(0) && (depth_control.z_enable || depth_control.stencil_enable) &&
+      !r.Get<reg::RB_COLORCONTROL>().alpha_to_mask_enable) {
+    using Mod = SpirvShaderTranslator::Modification;
+    const auto color = r.Get<reg::RB_COLOR_INFO>(reg::RB_COLOR_INFO::rt_register_indices[0]);
+    ps_mod.value |= Mod::kFSINoDepthLateInterlock;  // Host: static RT0, no alpha-to-coverage.
+    if (color.color_format == xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA)
+      ps_mod.value |= Mod::kFSIFullDepthLateInterlock;  // Host: RT0 uses PWL gamma.
+  }
+"""
+
+LINEAR_STORE = """      // Native host RT0, after exponent scaling. Preserve alpha,
+      // depth export, guest kill, and every other target's color conversion.
+      const bool static_rt0 = !edram_fragment_shader_interlock_ && color_target_index == 0 &&
+          (GetSpirvShaderModification().value & Modification::kFSINoDepthLateInterlock);
+      if (static_rt0 &&
+          !(GetSpirvShaderModification().value & Modification::kFSIFullDepthLateInterlock)) {
+        builder_->createStore(color, color_variable);
+        continue;
+      }
+
+"""
+
+
+def render_backend(text):
+    anchor = """      if (edram_fragment_shader_interlock_) {
+        // Write the color to the target in the EDRAM only it was written on the"""
+    text = once(text, anchor, LINEAR_STORE + anchor)
+    begin = text.index("        spv::Id is_gamma = builder_->createBinOp(")
+    end = "        color_rgb = if_gamma.createMergePhi(color_rgb_gamma, color_rgb);"
+    branch = text[begin:text.index(end, begin) + len(end)]
+    return once(text, branch, """        if (static_rt0) {
+          color_rgb = LinearToPWLGamma(color_rgb, false);
+        } else {
+""" + "\n".join("  " + line for line in branch.splitlines()) + "\n        }")
+
+
+def fragment_interface(text):
+    # The backend emits alpha-to-coverage only if the mask output exists or
+    # FSI is active. The alpha test and shader's own kill instructions remain.
+    anchor = "  bool alpha_to_coverage_possible = !is_depth_only_fragment_shader_ &&"
+    return once(text, anchor, """  const bool host_no_coverage_mask = !edram_fragment_shader_interlock_ &&
+      (GetSpirvShaderModification().value & Modification::kFSINoDepthLateInterlock);
+  bool alpha_to_coverage_possible = !host_no_coverage_mask && !is_depth_only_fragment_shader_ &&""")
+
+
 def renderer(text):
+    anchor = ("  auto* vs_translation =\n"
+              "      static_cast<VulkanShader::VulkanTranslation*>(vs->GetOrCreateTranslation(vs_mod.value));")
+    text = once(text, anchor, SCENE_EXPORT + anchor)
+    text = once(text, "  struct DrawSetup {", """  uint32_t linear_draws = 0, gamma_draws = 0;
+  struct DrawSetup {
+    bool static_export = false, gamma_export = false;""")
+    anchor = "  key.ps_modification = ps ? ps_mod.value : 0;"
+    text = once(text, anchor, anchor + """
+  st.static_export = (key.ps_modification &
+      SpirvShaderTranslator::Modification::kFSINoDepthLateInterlock) != 0;
+  st.gamma_export = (key.ps_modification &
+      SpirvShaderTranslator::Modification::kFSIFullDepthLateInterlock) != 0;""")
     anchor = "REXCVAR_DEFINE_BOOL(proto_apple_tile_batches,"
     text = once(text, anchor, """REXCVAR_DEFINE_BOOL(proto_apple_single_sample, false, "Prototype",
                      "Use one raster sample per guest pixel for the main scene")
@@ -149,9 +212,14 @@ def renderer(text):
     if (r.Get<reg::RB_SURFACE_INFO>().msaa_samples != xenos::MsaaSamples::k1X)
       ++reduced_samples;
   }
-  if (!BeginPass(targets, nullptr, 0, area_limit)) return skip(14);""")
+  if (!BeginPass(targets, nullptr, 0, area_limit)) return skip(14);
+  linear_draws += st.static_export && !st.gamma_export;
+  gamma_draws += st.gamma_export;""")
     anchor = '      REXLOG_WARN("[apple-perf] 60 scene frames'
-    text = once(text, anchor, """      REXLOG_WARN("[apple-scene] narrowed_passes={} reduced_sample_draws={}",
+    text = once(text, anchor, """      REXLOG_WARN("[apple-export] linear_rt0={} gamma_rt0={}",
+                  linear_draws, gamma_draws);
+      linear_draws = gamma_draws = 0;
+      REXLOG_WARN("[apple-scene] narrowed_passes={} reduced_sample_draws={}",
                   narrow_passes, reduced_samples);
       narrow_passes = reduced_samples = 0;
 """ + anchor)

@@ -395,6 +395,62 @@ def memory_source(text):
   }
   im.pool_blocks.clear();
   im.pool_owned.clear();''')
+    # UIKit signals pressure. Only the ring may evict, and only the reaper
+    # returns complete idle pool blocks after retirement. Keep indices stable.
+    anchor = '#include "PrototypeBC.h"'
+    edit(anchor, anchor + """
+#if defined(__APPLE__) && defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+extern "C" bool PXConsumeMemoryWarning();
+#endif""")
+    anchor = '  std::vector<PoolBlock> pool_blocks;'
+    edit(anchor, anchor + """
+  unsigned px_trim_frames = 0;
+  void TrimIdleMemory() {
+    std::vector<VkDeviceMemory> release;
+    {
+      std::lock_guard<std::mutex> lock(pool_mutex);
+      for (auto& b : pool_blocks) {
+        if (!b.memory || b.free.size() != 1 || b.free.begin()->first != 0 ||
+            b.free.begin()->second != pool_block_size) continue;
+        release.push_back(b.memory);
+        b = PoolBlock{};
+      }
+    }
+    for (auto memory : release)
+      device->functions().vkFreeMemory(device->device(), memory, nullptr);
+    StreamAllocation unused[8] = {};
+    {
+      std::lock_guard<std::mutex> lock(staging_mutex);
+      for (size_t i = 0; i < 8; ++i) {
+        unused[i] = idle_uploads[i];
+        idle_uploads[i] = {};
+      }
+      idle_bytes = 0;
+    }
+    for (auto& a : unused) if (a.buffer) FreeUpload(a);
+    REXLOG_WARN("[apple-trim] released_blocks={} block_mib={}",
+                release.size(), pool_block_size >> 20);
+  }""")
+    edit("""      pool_blocks.push_back(std::move(b));
+      block = pool_blocks.size() - 1;""", """      block = 0;
+      while (block < pool_blocks.size() && pool_blocks[block].memory) ++block;
+      if (block == pool_blocks.size()) pool_blocks.push_back(std::move(b));
+      else pool_blocks[block] = std::move(b);""")
+    anchor = '  im.completed_frame = completed_frame;'
+    edit(anchor, anchor + """
+  bool pressure = false;
+#if defined(__APPLE__) && defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+  pressure = PXConsumeMemoryWarning();
+#endif
+  if (pressure) im.px_trim_frames = 30;
+  if (im.px_trim_frames && (pressure || im.px_trim_frames == 28 || im.px_trim_frames == 1))
+    im.Reap([&im]() { im.TrimIdleMemory(); });
+  if (im.px_trim_frames) --im.px_trim_frames;""")
+    edit("  if (frame % 60 == 0) {", "  if (pressure || frame % 60 == 0) {")
+    edit("      if (im.native_bc ? IdleTextureExpired", """      if (pressure ? (!texture->stream && texture->last_used_frame <= completed_frame &&
+                      frame > texture->last_used_frame && frame - texture->last_used_frame > 30)
+                   : im.native_bc ? IdleTextureExpired""")
+    edit("      if (payload <= budget) break;", "      if (!pressure && payload <= budget) break;")
     anchor = '    last = stats_;'
     edit(anchor, '''    REXLOG_WARN("[apple-textures] live={} payload_mib={} retained_mib={} evicted={} "
                 "atlas_uploads={} abandoned_streams={} pending={} unsupported={} streamed={}",
