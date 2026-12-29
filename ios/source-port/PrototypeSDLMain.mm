@@ -20,6 +20,7 @@ extern "C" NSString *PrototypeLauncherCredits(void);
 #include <mach/mach.h>
 #include <CommonCrypto/CommonDigest.h>
 
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -103,7 +104,31 @@ static void LogTaskMemory(void) {
     }
 }
 
+// Only the UIKit observer reads Foundation state. The render thread
+// consumes a small atomic value without creating Objective-C objects.
+static std::atomic<uint32_t> thermalLevel{0};
+extern "C" uint32_t PXThermalState(void) {
+    return thermalLevel.load(std::memory_order_relaxed);
+}
+
+static void UpdateThermalLevel(void) {
+    const auto state = NSProcessInfo.processInfo.thermalState;
+    const uint32_t level = state == NSProcessInfoThermalStateCritical ? 3u :
+                           state == NSProcessInfoThermalStateSerious ? 2u : 0u;
+    thermalLevel.store(level, std::memory_order_relaxed);
+}
+
 static void InstallMemoryDiagnostics(void) {
+    static id thermalObserver;
+    if (!thermalObserver) {
+        UpdateThermalLevel();
+        thermalObserver = [NSNotificationCenter.defaultCenter
+            addObserverForName:NSProcessInfoThermalStateDidChangeNotification object:nil
+            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *) {
+                UpdateThermalLevel();
+            }];
+        UpdateThermalLevel();
+    }
     static dispatch_source_t timer;
     static id warningObserver;
     if (!warningObserver) {

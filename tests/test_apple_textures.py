@@ -63,6 +63,100 @@ class TextureTests(unittest.TestCase):
             self.assertIn("RunUntile(*job);", text)
             self.assertIn("bool white_mask = glyph_alpha ||", text)
 
+            self.assertLess(text.index("if (retired.frame > completed_frame) return false;"),
+                            text.index("im.RecycleUpload(job->staging)"))
+            self.assertLess(text.index("im.reap_thread.join()"), text.index("im.idle_uploads"))
+            self.assertLess(text.index("RunUntile(job->untile)"),
+                            text.index("FlushMappedMemoryRange(device, job->staging"))
+            self.assertLess(text.index("FlushMappedMemoryRange(device, job->staging"),
+                            text.index("job->done.store(true"))
+            self.assertNotIn("job.staging_buffer", text)
+
+    def test_upload_reuse(self):
+        from apple_textures import STAGING_ALLOCATION, STAGING_METHODS
+        compiler = shutil.which("clang++") or shutil.which("g++") or shutil.which("cl")
+        if not compiler:
+            self.skipTest("C++17 compiler required")
+        code = r"""
+#include <cassert>
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <utility>
+using VkDeviceSize = uint64_t;
+using VkBuffer = unsigned;
+using VkDeviceMemory = unsigned;
+constexpr int VK_NULL_HANDLE = 0, VK_BUFFER_USAGE_TRANSFER_SRC_BIT = 1, VK_SUCCESS = 0;
+constexpr uint64_t VK_WHOLE_SIZE = ~uint64_t(0);
+struct Device {
+  mutable unsigned made=0, freed=0, unmapped=0, destroyed=0;
+  bool fail=false;
+  unsigned device() const { return 1; }
+  Device& functions() { return *this; }
+  int vkMapMemory(unsigned, unsigned, int, uint64_t, int, void** out) {
+    *out = this; return fail ? -1 : VK_SUCCESS;
+  }
+  void vkUnmapMemory(unsigned, unsigned) const { ++unmapped; }
+  void vkDestroyBuffer(unsigned, unsigned, void*) const { ++destroyed; }
+  void vkFreeMemory(unsigned, unsigned, void*) const { ++freed; }
+};
+namespace rex::ui::vulkan::util {
+enum class MemoryPurpose { kUpload };
+bool CreateDedicatedAllocationBuffer(Device* d, VkDeviceSize size, int, MemoryPurpose,
+                                    unsigned& b, unsigned& m, unsigned* type, uint64_t* bytes) {
+  b=m=++d->made; *type=1; *bytes=size+256; return true;
+}
+}
+""" + STAGING_ALLOCATION + r"""
+struct Cache {
+  Device* device;
+  bool texture_pool = true;
+""" + STAGING_METHODS + r"""
+};
+int main(){
+  Device dev;
+  Cache pool{&dev};
+  StreamAllocation a{}, b{}, c{};
+  assert(pool.AcquireUpload(a,1000));
+  assert(pool.AcquireUpload(b,6000));
+  auto small=a.buffer, large=b.buffer;
+  assert(small!=large && pool.idle_bytes==0);
+  pool.RecycleUpload(b);
+  pool.RecycleUpload(a);
+  assert(!a.buffer && !b.buffer && pool.idle_bytes==7512);
+  assert(pool.AcquireUpload(a,999) && a.buffer==small);
+  assert(pool.AcquireUpload(b,6000) && b.buffer==large);
+  assert(pool.staging_hits==2 && pool.idle_bytes==0 && dev.made==2);
+  pool.FreeUpload(a);
+  pool.FreeUpload(b);
+  dev.fail=true;
+  assert(!pool.AcquireUpload(c,5000));
+  assert(!c.buffer && !c.mapping && dev.unmapped==2 && dev.freed==3);
+  dev.fail=false;
+  for(unsigned i=1;i<=16;++i){
+    assert(pool.AcquireUpload(c,i*64000));
+    pool.RecycleUpload(c);
+    assert(pool.idle_bytes<=pool.kIdleUploadBytes && !c.buffer);
+  }
+  auto idle=pool.idle_bytes;
+  pool.texture_pool=false;
+  assert(pool.AcquireUpload(c,32));
+  pool.RecycleUpload(c);
+  assert(pool.idle_bytes==idle);
+  for(auto& x:pool.idle_uploads)pool.FreeUpload(x);
+  assert(dev.destroyed==dev.made && dev.freed==dev.made && dev.unmapped+1==dev.made);
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "staging.cpp"
+            exe = Path(tmp) / "staging.exe"
+            src.write_text(code, encoding="utf8")
+            flags = (["/nologo", "/std:c++17", "/EHsc", "/Fe:"+str(exe)]
+                     if Path(compiler).stem.lower() == "cl" else
+                     ["-std=c++17", "-o", str(exe)])
+            subprocess.run([compiler, *flags, str(src)], cwd=tmp, check=True)
+            subprocess.run([str(exe)], cwd=tmp, check=True)
+
     def test_blocks(self):
         compiler = shutil.which("clang++") or shutil.which("g++") or shutil.which("cl")
         if not compiler:

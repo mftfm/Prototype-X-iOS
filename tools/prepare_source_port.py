@@ -685,7 +685,8 @@ def prepare(args):
         (prototype / "src" / relative).write_bytes(data)
     native_system = prototype / "src/native/p2_native_system.cpp"
     from apple_native_fixes import native_system_source
-    native_system.write_text(native_system_source(native_system.read_text(encoding="utf8")),
+    import apple_frame
+    native_system.write_text(apple_frame.system(native_system_source(native_system.read_text(encoding="utf8"))),
                              encoding="utf8", newline="\n")
     render_thread = prototype / "src/proto_render_thread.cpp"
     if render_thread.is_file():
@@ -770,7 +771,9 @@ static bool RexSwitchSetCurrentThreadMask(uint32_t) { return false; }
     from apple_scene import renderer as scene_renderer
     after = scene_renderer(tile_source(gpu_source(renderer_source(after))))
     import apple_shaders
-    after = apple_glyphs.renderer(apple_shaders.renderer(after))
+    after = apple_frame.renderer(apple_glyphs.renderer(apple_shaders.renderer(after)))
+    shutil.copyfile(ROOT / "ios/source-port/PrototypeFramePolicy.h",
+                    prototype / "src/native/PrototypeFramePolicy.h")
     shutil.copyfile(ROOT / "ios/source-port/PrototypePrimitiveIndices.h",
                     prototype / "src/native/PrototypePrimitiveIndices.h")
     renderer.write_text(after, encoding="utf8", newline="\n")
@@ -788,7 +791,7 @@ static bool RexSwitchSetCurrentThreadMask(uint32_t) { return false; }
               "renderer_core_commit": PATCH_COMMIT,
               "renderer_register_lookup_commit": PROTOTYPE_COMMIT,
               "native_system_commit": PATCH_COMMIT,
-              "native_system_overlays": ["upstream-register-write-fast-path", "apple-pacing"],
+              "native_system_overlays": ["upstream-register-write-fast-path", "apple-pacing", "thermal-vblank"],
               "compatibility_patch_sha256": PATCH_SHA256, "dependency_source_commit": DEPENDENCY_COMMIT,
               "dependency_pins": dependencies, "dependencies_populated": args.fetch_dependencies,
               "generated_compile_units": len(names), "generated_input_files": input_inventory,

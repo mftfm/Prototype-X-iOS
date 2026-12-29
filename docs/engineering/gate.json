@@ -1,5 +1,5 @@
 {
-  "candidate": "Prototype X menu source after build 17",
+  "candidate": "Prototype X performance source after 05113b7",
   "acceptance": "Readable menus, map and HUD, normal video colors and smoother repeated gameplay without crashes on both graphics paths",
   "critical": true,
   "author": "Codex",
@@ -21,18 +21,18 @@
       "command": "python -m unittest discover -s tests -v",
       "exit": 0,
       "result": "pass",
-      "evidence": "166 passed, nine skipped. Verified archive readback, both font mappings, text shader eligibility and offline staging."
+      "evidence": "171 passed and nine skipped. Offline staging of 157 units and isolated C++ policy, allocation, shader and rotate checks passed."
     },
     {
       "name": "review",
       "reviewer": "independent_reviewer",
       "result": "pass",
-      "evidence": "Independent review caught an upload submission lifetime issue and stale same-frame views. Both corrected and reviewed again."
+      "evidence": "Independent review covered all performance overlays. Added transfer dependencies, query guards and shutdown wakeup and revised split policy. Rechecked staged source."
     },
     {
       "name": "device",
       "result": "skip",
-      "evidence": "No device test of the revised exported fonts, glyph atlas or draw path."
+      "evidence": "No new physical device trace or visual regression evidence. Sustained FPS, thermal behavior, GPU resource lifetime and menu visibility unverified."
     }
   ]
 }

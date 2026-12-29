@@ -222,6 +222,91 @@ def texture_source(text):
     return text
 
 
+# The worker and GPU may read the same job across multiple submissions. Only
+# the retired-staging queue knows when it is safe to reuse the mapped bytes.
+STAGING_ALLOCATION = r"""
+struct StreamAllocation {
+  VkBuffer buffer = VK_NULL_HANDLE;
+  VkDeviceMemory memory = VK_NULL_HANDLE;
+  VkDeviceSize capacity = 0, bytes = 0;
+  uint32_t type = 0;
+  void* mapping = nullptr;
+};
+"""
+
+
+STAGING_METHODS = r"""
+  // Worker threads borrow and the deferred destruction thread returns. Never
+  // hold the pool lock across a driver call, allocation or CPU untile.
+  static constexpr VkDeviceSize kIdleUploadBytes = 4u << 20;
+  std::mutex staging_mutex;
+  StreamAllocation idle_uploads[8] = {};
+  VkDeviceSize idle_bytes = 0;
+  std::atomic<uint64_t> staging_hits{0}, staging_misses{0};
+
+  void FreeUpload(StreamAllocation& a) {
+    const auto& fn = device->functions();
+    const auto d = device->device();
+    if (a.mapping) fn.vkUnmapMemory(d, a.memory);
+    if (a.buffer) fn.vkDestroyBuffer(d, a.buffer, nullptr);
+    if (a.memory) fn.vkFreeMemory(d, a.memory, nullptr);
+    a = {};
+  }
+
+  bool AcquireUpload(StreamAllocation& a, VkDeviceSize size) {
+    if (texture_pool && size <= kIdleUploadBytes / 2) {
+      std::lock_guard<std::mutex> guard(staging_mutex);
+      StreamAllocation* best = nullptr;
+      for (auto& entry : idle_uploads) {
+        if (entry.buffer && entry.capacity >= size &&
+            (!best || entry.capacity < best->capacity)) best = &entry;
+      }
+      if (best) {
+        idle_bytes -= best->bytes;
+        a = *best;
+        *best = {};
+        staging_hits.fetch_add(1, std::memory_order_relaxed);
+        return true;
+      }
+    }
+    staging_misses.fetch_add(1, std::memory_order_relaxed);
+    a.capacity = size;
+    if (!rex::ui::vulkan::util::CreateDedicatedAllocationBuffer(
+            device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            rex::ui::vulkan::util::MemoryPurpose::kUpload, a.buffer, a.memory,
+            &a.type, &a.bytes)) return false;
+    void* mapping = nullptr;
+    if (device->functions().vkMapMemory(device->device(), a.memory, 0,
+                                         VK_WHOLE_SIZE, 0, &mapping) != VK_SUCCESS) {
+      FreeUpload(a);
+      return false;
+    }
+    a.mapping = mapping;
+    return true;
+  }
+
+  void RecycleUpload(StreamAllocation& a) {
+    if (texture_pool && a.mapping && a.bytes <= kIdleUploadBytes / 2) {
+      std::lock_guard<std::mutex> guard(staging_mutex);
+      if (a.bytes <= kIdleUploadBytes - idle_bytes) {
+        StreamAllocation* target = nullptr;
+        for (auto& entry : idle_uploads) {
+          if (!entry.buffer) { target = &entry; break; }
+          // Keep the larger ranges when the entry cap is reached.
+          if (entry.capacity < a.capacity &&
+              (!target || entry.capacity < target->capacity)) target = &entry;
+        }
+        if (target) {
+          idle_bytes = idle_bytes - target->bytes + a.bytes;
+          std::swap(a, *target);
+        }
+      }
+    }
+    FreeUpload(a);
+  }
+"""
+
+
 def memory_source(text):
     def edit(anchor, replacement):
         nonlocal text
@@ -229,6 +314,47 @@ def memory_source(text):
             raise ValueError("texture memory overlay anchor changed: " + anchor[:80])
         text = text.replace(anchor, replacement, 1)
 
+    edit('struct StreamJob {', STAGING_ALLOCATION + 'struct StreamJob {')
+    edit('''  VkBuffer staging_buffer = VK_NULL_HANDLE;
+  VkDeviceMemory staging_memory = VK_NULL_HANDLE;''', '  StreamAllocation staging;')
+    edit('  void StreamThread() {', STAGING_METHODS + '\n  void StreamThread() {')
+    start = '        job->ok = rex::ui::vulkan::util::CreateDedicatedAllocationBuffer('
+    end = '        RunUntile(job->untile);'
+    edit(text[text.index(start):text.index(end)+len(end)], '''        job->ok = AcquireUpload(job->staging, job->staging_size);
+      }
+      if (job->ok) {
+        job->untile.staging = static_cast<uint8_t*>(job->staging.mapping);
+        RunUntile(job->untile);
+        rex::ui::vulkan::util::FlushMappedMemoryRange(device, job->staging.memory,
+            job->staging.type, 0, job->staging.bytes, job->staging_size);''')
+    start = '  void DestroyStreamJob(StreamJob& job) {'
+    end = '  struct RetiredStaging {'
+    edit(text[text.index(start):text.index(end)],
+         '  void DestroyStreamJob(StreamJob& job) { FreeUpload(job.staging); }\n\n')
+    edit('upload.setup_commands, job.staging_buffer, pending.image,',
+         'upload.setup_commands, job.staging.buffer, pending.image,')
+    # Bursts of N completed uploads previously shifted the vector N times.
+    edit('''  for (auto r = im.retired_staging.begin(); r != im.retired_staging.end();) {
+    if (r->frame <= completed_frame) {
+      std::shared_ptr<StreamJob> job = r->job;
+      im.Reap([&im, job]() { im.DestroyStreamJob(*job); });
+      r = im.retired_staging.erase(r);
+    } else {
+      ++r;
+    }
+  }''', '''  auto& uploads = im.retired_staging;
+  uploads.erase(std::remove_if(uploads.begin(), uploads.end(), [&](const auto& retired) {
+    if (retired.frame > completed_frame) return false;
+    im.Reap([&im, job = retired.job]() { im.RecycleUpload(job->staging); });
+    return true;
+  }), uploads.end());''')
+    edit('  im.retired_staging.clear();', '''  im.retired_staging.clear();
+  for (auto& allocation : im.idle_uploads) im.FreeUpload(allocation);
+  im.idle_bytes = 0;''')
+    edit('    last = stats_;', '''    REXLOG_WARN("[apple-stream] staging_hits={} staging_misses={}",
+                im.staging_hits.load(std::memory_order_relaxed),
+                im.staging_misses.load(std::memory_order_relaxed));
+    last = stats_;''')
     # A worker may finish after the final draw requesting its texture. Those
     # jobs own both mapped staging and an image, but can never become normal
     # eviction candidates until sampled again. Reap only published results.

@@ -3,14 +3,51 @@ import re
 from apple_phase2 import once
 
 
+# Match only a duplicated guest word, a constant shift and a complete
+# unsigned mask. Other 64-bit rotates, variable shifts and MMIO stay intact.
+_WORD_ROTATE = re.compile(
+    rb"__builtin_rotateleft64\((ctx\.r(?:[12]?\d|3[01]))\.u32 \| \(\1\.u64 << 32\), "
+    rb"([12]?\d|3[01])\) & (0x[0-9A-F]{1,16})(?=(;|\) \| ))"
+)
+
+
+def word_rotates(data):
+    """Lower replicated-word rlwinm / rlwimi expressions on the staged copy."""
+    counts = [0, 0]
+
+    def lower(match):
+        reg, amount, literal, tail = match.groups()
+        mask = int(literal, 16)
+        split = 1 << int(amount)
+        wide = mask > 0xFFFFFFFF
+        # Keep plain shifts and single-field inserts in their original form.
+        # LLVM already selects LSL / BFI / BFXIL for these on AArch64.
+        if not wide and (not (mask & (split - 1)) or (tail != b";" and mask < split)):
+            return match[0]
+        # Rotating two identical words rotates each word identically. Only
+        # wrapping masks need a second copy, made from the same 32-bit read.
+        rotated = b"__builtin_rotateleft32(" + reg + b".u32, " + amount + b")"
+        if wide:
+            rotated = b"(" + rotated + b" * 0x100000001ULL)"
+        counts[wide] += 1
+        return rotated + b" & " + literal
+
+    return _WORD_ROTATE.sub(lower, data), counts
+
+
 def guest_source(gen, source):
     # Equivalent to prototype-switch prototype/tools/patch_generated.py.
     # This SDK emits the short PowerPC variant even on Xenon.
     dcbz = re.compile(r"(// dcbz [^\n]*\n\s*ea = [^\n;]*& )~31;(\n\s*memset\(\(void\*\)REX_RAW_ADDR\(ea\), 0, )32\);")
     sites = 0
+    narrow = replicated = 0
     for p in sorted(gen.glob("prototype_recomp.*.cpp")):
-        data = p.read_bytes()
+        data, (low, high) = word_rotates(p.read_bytes())
+        narrow += low
+        replicated += high
         if b"// dcbz " not in data:
+            if low or high:
+                p.write_bytes(data)
             continue
         text = data.decode().replace("\r\n", "\n")
         text, count = dcbz.subn(r"\1~127;\g<2>128);", text)
@@ -59,7 +96,8 @@ extern "C" float px_ambient_default() {
   return float(percent) * 0.01f;
 }
 """)
-    return {"xenon_dcbz": sites, "ambient_defaults": 2}
+    return {"xenon_dcbz": sites, "ambient_defaults": 2,
+            "word_rotates_narrow": narrow, "word_rotates_replicated": replicated}
 
 
 def renderer(text):

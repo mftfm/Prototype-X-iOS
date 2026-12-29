@@ -1,4 +1,7 @@
 """Specialize plain scene textures before SPIR-V emission. Keep descriptor order."""
+import re
+from textwrap import indent
+
 from apple_phase2 import once
 
 
@@ -12,18 +15,28 @@ BITS = """    // 0..48 guest state, 49..50 FSI, 51..52 VPOS. Pixel stage only.
 
 def header(text):
     return once(text, "    static constexpr uint32_t kVersion = 0x20261009;",
-                BITS + "    static constexpr uint32_t kVersion = 0x2026100A;")
+                BITS + "    static constexpr uint32_t kVersion = 0x2026100B;")
+
+
+SAMPLE_CLASS = """// Zero means the sample needs no per-channel conversion, LOD bias or
+// result scaling. Nonzero bias values use the same dynamic shader variant.
+static uint32_t AppleSampleClass(const xenos::xe_gpu_texture_fetch_t& fetch) {
+  const uint32_t signs = rex::graphics::texture_util::SwizzleSigns(fetch);
+  return signs ? signs : (fetch.exp_adjust || fetch.lod_bias ? 0x200u : 0u);
+}
+
+"""
 
 
 SELECT = """  if (specialize_signs && ps && surface_info.surface_pitch == 1840 &&
       (depth_control.z_enable || depth_control.stencil_enable)) {
-    // Same analyzed bindings and post-swizzle byte as the draw setup cache.
+    // Same analyzed bindings and sample class as the draw setup cache.
     for (const auto& b : ps->texture_bindings()) {
       if (b.fetch_instr.opcode != rex::graphics::ucode::FetchOpcode::kTextureFetch ||
           b.fetch_instr.dimension == xenos::FetchOpDimension::k3DOrStacked) continue;
       const auto bit = SpirvShaderTranslator::Modification::PlainSlot(b.fetch_constant);
       if (bit && !(ps_mod.value & bit) &&
-          rex::graphics::texture_util::SwizzleSigns(r.GetTextureFetch(b.fetch_constant)) == 0)
+          AppleSampleClass(r.GetTextureFetch(b.fetch_constant)) == 0)
         ps_mod.value |= bit;
     }
   }
@@ -42,13 +55,18 @@ VIEWS = """  // Keep the descriptor layout intact. A plain pixel slot cannot con
 
 
 def renderer(text):
+    anchor = "bool Renderer::Impl::BuildDrawSetup(uint32_t initiator_value) {"
+    text = once(text, anchor, SAMPLE_CLASS + anchor)
+    text = once(text, """0x100u | rex::graphics::texture_util::SwizzleSigns(
+                                         r.GetTextureFetch(fetch))""",
+                "0x100u | AppleSampleClass(r.GetTextureFetch(fetch))")
     anchor = "  TextureBindings& tb = tb_cache[tb_key];"
     text = once(text, anchor, VIEWS + anchor)
     for indent in (34, 37):
         anchor = "SlotView(binding.fetch_constant, binding.dimension,\n" + " " * indent + "bool(binding.is_signed))"
         text = once(text, anchor, anchor.replace("bool(binding.is_signed)", "needs_signed_view(stage, binding)"))
     text = once(text, "constexpr uint32_t kPrewarmVersion = 1;",
-                "constexpr uint32_t kPrewarmVersion = 2;")
+                "constexpr uint32_t kPrewarmVersion = 3;")
     anchor = "  auto* vs_translation =\n      static_cast<VulkanShader::VulkanTranslation*>(vs->GetOrCreateTranslation(vs_mod.value));"
     text = once(text, anchor, SELECT + anchor)
     text = once(text, "  struct DrawSetup {", """  uint32_t plain_draws = 0, scene_ps_draws = 0;
@@ -99,6 +117,7 @@ PLAIN = """    const bool plain_sample = is_pixel_shader() && texture_sign_speci
 
 
 def fetch(text):
+    text = _neutral_sampling(text)
     anchor = "    uint32_t fetch_constant_word_0_index = 6 * fetch_constant_index;\n"
     text = once(text, anchor, anchor + PLAIN)
     anchor = """      image_2d_array_or_cube_signed =
@@ -145,3 +164,35 @@ def fetch(text):
               result[result_component_index] = sample_result_component_unsigned;
               continue;
             }""")
+
+
+def _neutral_sampling(text):
+    """Keep dynamic fetch words for biased and stacked samples, including Z filtering."""
+    start = text.index("        // Load the fetch constant word 3, needed for result exponent biasing.")
+    stop = text.index("        // Register LOD.", start)
+    loads = text[start:stop]
+    dynamic = loads
+    for symbol in ("fetch_constant_word_3_signed", "fetch_constant_word_4", "lod"):
+        dynamic = once(dynamic, "spv::Id " + symbol + " =", symbol + " =")
+    text = once(text, loads, """        spv::Id fetch_constant_word_3_signed = spv::NoResult;
+        spv::Id fetch_constant_word_4 = spv::NoResult;
+        spv::Id lod = const_float_0_;
+        if (!plain_sample) {
+""" + indent(dynamic, "  ") + "        }\n")
+    # The instruction may still request a register LOD or apply its own bias.
+    # Leave those sources and all explicit gradient normalization intact.
+    anchor = "          spv::Id lod_gradient_scale = builder_->createUnaryBuiltinCall("
+    text = once(text, anchor, """          const bool scale_gradients = !plain_sample ||
+              instr.attributes.use_register_lod || instr.attributes.lod_bias != 0;
+          spv::Id lod_gradient_scale = !scale_gradients ? spv::NoResult :
+              builder_->createUnaryBuiltinCall(""")
+    pattern = r"^              gradient(?:s_h|_h_1d) = builder_->createNoContractionBinOp\([^;]+lod_gradient_scale\);\n" \
+              r"              gradient(?:s_v|_v_1d) = builder_->createNoContractionBinOp\([^;]+lod_gradient_scale\);\n"
+    text, count = re.subn(pattern, lambda m: "              if (scale_gradients) {\n" +
+                          indent(m[0], "  ") + "              }\n", text, flags=re.MULTILINE)
+    if count != 4:
+        raise ValueError("Unexpected texture gradient layout")
+    start = text.index("        // Apply the exponent bias from the bits 13:18")
+    stop = text.index("\n      }\n", start)
+    bias = text[start:stop]
+    return once(text, bias, "        if (!plain_sample) {\n" + indent(bias, "  ") + "\n        }")

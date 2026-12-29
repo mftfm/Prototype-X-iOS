@@ -25,8 +25,18 @@ class ShaderTests(unittest.TestCase):
 #include <cstdint>
 #include <vector>
 namespace rex::graphics::ucode { enum class FetchOpcode { kTextureFetch, kGetTextureComputedLod }; }
-namespace rex::graphics::texture_util { unsigned SwizzleSigns(unsigned x) { return x; } }
-namespace xenos { enum class FetchOpDimension { k2D, k3DOrStacked }; }
+namespace xenos {
+enum class FetchOpDimension { k2D, k3DOrStacked };
+struct xe_gpu_texture_fetch_t {
+    unsigned signs;
+    int32_t exp_adjust : 6;
+    int32_t lod_bias : 10;
+};
+}
+namespace rex::graphics::texture_util {
+unsigned SwizzleSigns(const xenos::xe_gpu_texture_fetch_t& x) { return x.signs; }
+}
+""" + shaders.SAMPLE_CLASS + r"""
 using Op = rex::graphics::ucode::FetchOpcode;
 using Dim = xenos::FetchOpDimension;
 struct SpirvShaderTranslator { struct Modification {
@@ -44,8 +54,8 @@ struct Shader {
     const auto& texture_bindings() const { return bindings; }
 };
 struct Registers {
-    unsigned signs[32] = {};
-    unsigned GetTextureFetch(unsigned slot) const { return signs[slot]; }
+    xenos::xe_gpu_texture_fetch_t slots[32] = {};
+    auto GetTextureFetch(unsigned slot) const { return slots[slot]; }
 };
 uint64_t select_slots(Shader* ps, Registers r, bool specialize_signs=true,
                       unsigned pitch=1840, bool depth=true) {
@@ -80,7 +90,7 @@ int main() {
         Binding b{slot,{Op::kTextureFetch,Dim::k2D},true};
         Shader ps{{b,b}};
         for (unsigned x=0; x<256; ++x) {
-            r.signs[slot] = x;
+            r.slots[slot].signs = x;
             auto mask = select_slots(&ps,r);
             bool fast = x == 0 && slot < 11;
             assert(mask == (fast ? uint64_t(1) << (53+slot) : 0));
@@ -90,7 +100,7 @@ int main() {
             assert(use_signed(mask,0,b));
             assert(use_signed(mask,1,b) == !fast);
         }
-        r.signs[slot] = 0;
+        r.slots[slot].signs = 0;
         assert(!select_slots(&ps,r,false));
         assert(!select_slots(&ps,r,true,640));
         assert(!select_slots(&ps,r,true,1840,false));
@@ -103,9 +113,23 @@ int main() {
     }
     Shader mixed{{{0,{Op::kTextureFetch,Dim::k2D},true},
                   {10,{Op::kTextureFetch,Dim::k2D},true}}};
-    r.signs[0]=255;
+    r.slots[0].signs=255;
     assert(select_slots(&mixed,r)==Mod::PlainSlot(10));
-    r.signs[0]=0;
+    r.slots[0].signs=0;
+    assert(select_slots(&mixed,r)==(Mod::PlainSlot(0)|Mod::PlainSlot(10)));
+    for (int exp=-32; exp<32; ++exp) {
+        for (int lod=-512; lod<512; ++lod) {
+            auto& f=r.slots[0];
+            f.exp_adjust=exp;
+            f.lod_bias=lod;
+            bool neutral=exp==0 && lod==0;
+            assert((AppleSampleClass(f)==0)==neutral);
+            assert(AppleSampleClass(f)==(neutral?0:0x200u));
+            auto mask=select_slots(&mixed,r);
+            assert(mask==(Mod::PlainSlot(10)|(neutral?Mod::PlainSlot(0):0)));
+        }
+    }
+    r.slots[0]={};
     assert(select_slots(&mixed,r)==(Mod::PlainSlot(0)|Mod::PlainSlot(10)));
 }
 """
