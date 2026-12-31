@@ -54,7 +54,7 @@ extern "C" uint32_t PXThermalState();
 def renderer(text):
     anchor = '#include "native_textures.h"'
     text = once(text, anchor, anchor + '\n#include "PrototypeFramePolicy.h"')
-    text = bindings(text)
+    text = resource_safety(bindings(text))
     anchor = "  bool in_pass = false;"
     text = once(text, anchor, anchor + """
   px_frame::DepthRepeat px_depth;
@@ -412,3 +412,52 @@ WARM_ORDER = """  using WarmMod = SpirvShaderTranslator::Modification;
   std::stable_sort(keys.begin(), keys.end(), [&](const PipelineKey& a, const PipelineKey& b) {
     return priority(a) < priority(b);
   });"""
+
+
+def resource_safety(text):
+    # Address reuse within a frame can preserve the first 16 dwords and
+    # change later instructions. Use the same full key as the prewarm cache.
+    start = text.index("  struct KnownShader {")
+    end = text.index("  VulkanShader* active_vs", start)
+    text = once(text, text[start:end], "")
+    start = text.index("  // The game switches shaders for most draws")
+    end = text.index("  auto& shaders = impl_->shaders;", start)
+    text = once(text, text[start:end], """  (void)guest_address;
+  const uint64_t hash = XXH3_64bits(ucode, size_t(dword_count) * sizeof(uint32_t));
+""")
+    text = once(text, """  if (location) {
+    impl_->shaders_by_location[location] = {shader, sample, impl_->frame, head};
+  }
+""", "")
+    # Vulkan allows trying another pool on fragmentation or exhaustion.
+    # Never retry an OOM/device error or repeat a failed fresh allocation.
+    for index, pools in (("set_pool_used", "set_pools"),
+                         ("s.descriptor_pool_used", "s.descriptor_pools")):
+        anchor = f"      if ({index} >= {pools}.size()) {{"
+        text = once(text, anchor, f"      const bool fresh = {index} >= {pools}.size();\n      if (fresh) {{")
+        anchor = """      if (dfn().vkAllocateDescriptorSets(vk, &info, &set) == VK_SUCCESS) {
+        return set;
+      }
+      ++""" + index + ";"
+        text = once(text, anchor, """      const VkResult result = dfn().vkAllocateDescriptorSets(vk, &info, &set);
+      if (result == VK_SUCCESS) return set;
+      if (fresh || (result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL)) {
+        if (fresh) {
+          dfn().vkDestroyDescriptorPool(vk, info.descriptorPool, nullptr);
+          """ + pools + """.pop_back();
+        }
+        static std::atomic<unsigned> failures{0};
+        if (failures.fetch_add(1, std::memory_order_relaxed) < 4)
+          REXLOG_ERROR("[apple-pool] descriptor allocation failed result={} fresh={}", int(result), fresh);
+        return VK_NULL_HANDLE;
+      }
+      ++""" + index + ";")
+    # Both shader stages must refer to one pool generation. Rolling over
+    # between stages lets a stale vertex set survive retirement in the cache.
+    text = once(text, """      if (texture_set_cache.size() >= 16384) {
+        FlushSetCache();
+      }
+""", "")
+    anchor = "    tb = TextureBindings();"
+    return once(text, anchor, """    if (texture_set_cache.size() > 16384u - 2u) FlushSetCache();
+""" + anchor)

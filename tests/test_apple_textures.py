@@ -60,7 +60,13 @@ class TextureTests(unittest.TestCase):
             self.assertLess(text.index("im.reap_thread.join()"), text.index("im.pool_blocks.clear()"))
             self.assertLess(text.index("im.textures.clear()"), text.index("im.pool_blocks.clear()"))
             self.assertIn("[apple-textures]", text)
-            self.assertIn("!glyph_mask && memo.view", text)
+            # A private glyph replacement must leave unrelated scene entries live.
+            start = text.index("VkImageView TextureCache::GetView(")
+            lookup = text[start:text.index("Impl::Memo& memo =", start)]
+            self.assertIn("if (glyph_mask)", lookup)
+            self.assertIn("return glyph_view;", lookup)
+            replace = text.split("im.textures.erase(existing);")[-1].split("if (!texture || reuse_image)")[0]
+            self.assertLess(replace.index("if (!glyph_mask)"), replace.index("im.memo.clear()"))
             self.assertIn("!glyph_mask && checked.frame == im.frame", text)
             self.assertIn("!glyph_mask && base_page && fetch_info", text)
             self.assertIn("bool force_upload_now = glyph_mask", text)

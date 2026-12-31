@@ -65,3 +65,7 @@ Keep the tested [MoltenVK 1.4.2](https://github.com/KhronosGroup/MoltenVK/releas
 A15 evidence shows 116 cached pipelines testing equal depth without writes. Retain the depth prepass. Cached Metal uses optnone helpers for constrained arithmetic. Permit fusion only in eligible early-Z scene pixel programs. Compare visual output for precision drift. The GPU profile and cache do not establish which exact shader dominates the scene.
 
 Prioritize cached glyph programs before depth-free overlays and specialized scene work. Filter preset-incompatible host export variants only in the worker copy. Permit direct unsigned sampling only for the recorded text shader slot zero with neutral signs and scaling. Other classes retain the generic path.
+
+## Build 19 candidate
+
+A replay at a single address within one frame could select a different shader with the same type, size and first 16 words. The device cache contained 104 shaders in 37 such groups, excluding the glyph pair. Actual same-frame address reuse on device is unknown. Remove the prefix shortcut and redundant location table. Profile the additional CPU reads on the A15. Preserve the original game archive, resource download and save location.

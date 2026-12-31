@@ -151,3 +151,104 @@ int verified=run_jobs(false)+run_jobs(true);
                     else ["-std=c++17", "-pthread", "-I"+inc, str(src), "-o", str(exe)])
             subprocess.run([compiler, *args], cwd=tmp, check=True)
             subprocess.run([str(exe)], cwd=tmp, check=True)
+
+    def test_renderer_resource_lifetimes(self):
+        renderer = ROOT / "references/prototype-switch/prototype/src/native/native_renderer.cpp"
+        if not renderer.exists():
+            self.skipTest("pinned renderer checkout required")
+        text = apple_frame.resource_safety(renderer.read_text(encoding="utf8"))
+        load = text.split("uint32_t guest_address) {")[-1].split("  auto& shaders = impl_->shaders;")[0]
+        self.assertLess(text.index("if (texture_set_cache.size() > 16384u - 2u)"),
+                        text.index("tb = TextureBindings();"))
+        self.assertNotIn("FlushSetCache()", text.split("tb = TextureBindings();")[1].split(
+            "tb.set_generation = set_cache_generation;")[0])
+        # Exercise the original loop bodies with a driver that returns a hard
+        # allocation error or reports a full existing pool.
+        loops = []
+        for key in ("set_pool_used", "s.descriptor_pool_used"):
+            pos = text.index(key + " >= ")
+            start = text.rindex("    while (true) {", 0, pos)
+            loops.append(text[start:text.index("\n  }", pos)])
+        code = r"""
+#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <unordered_map>
+#include <atomic>
+#include <vector>
+#include <cstdio>
+#include <cstdlib>
+namespace xenos {enum class ShaderType {kVertex,kPixel};}
+struct Known {int shader; uint64_t sample, verified_frame, head;};
+struct State {std::unordered_map<uint64_t, Known> shaders_by_location; int active_vs,active_ps; uint64_t frame=3;} state;
+auto* impl_=&state;
+uint64_t XXH3_64bits(const uint32_t* a,size_t n){
+  uint64_t h=0; for(size_t i=0;i<n/4;++i) h=h*31+a[i]; return h;
+}
+void load(const uint32_t* ucode, uint32_t dword_count, uint32_t guest_address) {
+  auto type=xenos::ShaderType::kVertex;
+""" + load + r"""
+  impl_->active_vs=int(hash);
+}
+enum {VK_SUCCESS=0,VK_ERROR_FRAGMENTED_POOL=-12,VK_ERROR_OUT_OF_POOL_MEMORY=-1000,
+      VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE=1,VK_DESCRIPTOR_TYPE_SAMPLER,
+      VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+      VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,VK_NULL_HANDLE=0};
+using VkDescriptorPool=int; using VkResult=int;
+struct VkDescriptorPoolSize{int type,count;};
+struct VkDescriptorPoolCreateInfo{int sType,maxSets,poolSizeCount;VkDescriptorPoolSize* pPoolSizes;};
+struct Info {int descriptorPool;};
+#define REXLOG_ERROR(...) ((void)0)
+struct Driver {
+  int destroyed=0;
+  void vkDestroyDescriptorPool(int,int pool,void*){assert(pool==2);++destroyed;}
+  int calls=0,made=0,error=-2; bool always=false;
+  int vkCreateDescriptorPool(int,void*,void*,int* p){*p=2;return ++made>3?-2:0;}
+  int vkAllocateDescriptorSets(int,Info* info,int* out){
+    ++calls; *out=42; return always || info->descriptorPool==1 || error==-2 ? error : 0;
+  }
+} driver;
+Driver& dfn(){return driver;}
+struct Submission {size_t descriptor_pool_used=0; std::vector<int> descriptor_pools{1};};
+int allocate(bool persistent) {
+  int vk=1,set=0;Info info{};bool use_static_constants=true;
+  size_t set_pool_used=0;std::vector<int> set_pools{1}; Submission s;
+  if(persistent){
+""" + loops[0] + "\n  } else {\n" + loops[1] + r"""
+  }
+}
+int main() {
+  uint32_t words[177]={}; words[24]=1;
+  auto old=XXH3_64bits(words,sizeof(words));
+  state.shaders_by_location[4ull<<20 | 177ull<<2]={int(old),old,3,0};
+  words[24]=2;load(words,177,4);
+  int failures=state.active_vs!=int(XXH3_64bits(words,sizeof(words)));
+  if(failures) std::puts("stale shader after address reuse");
+  for(bool persistent : {false,true}){
+    driver={};
+    if(allocate(persistent)!=0 || driver.calls!=1 || driver.made!=0){
+      std::puts("hard failure grew pool");++failures;
+    }
+    for(int e : {VK_ERROR_FRAGMENTED_POOL,VK_ERROR_OUT_OF_POOL_MEMORY}){
+      driver={};driver.error=e;
+      assert(allocate(persistent)==42 && driver.calls==2 && driver.made==1);
+      driver={};driver.error=e;driver.always=true;
+      assert(allocate(persistent)==0 && driver.calls==2 && driver.made==1);
+      if(driver.destroyed!=1){std::puts("leaked fresh pool");++failures;}
+    }
+  }
+  return failures;
+}
+"""
+        compiler = shutil.which("cl") or shutil.which("clang++") or shutil.which("g++")
+        if not compiler:
+            self.skipTest("C++17 compiler required")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "resource.cpp"
+            src.write_text(code, encoding="utf8")
+            exe = Path(tmp) / "resource.exe"
+            flags = (["/nologo", "/EHsc", "/std:c++17", str(src), "/Fe:"+str(exe)]
+                     if Path(compiler).stem.lower() == "cl"
+                     else ["-std=c++17", str(src), "-o", str(exe)])
+            subprocess.run([compiler, *flags], cwd=tmp, check=True)
+            subprocess.run([str(exe)], cwd=tmp, check=True, timeout=15)

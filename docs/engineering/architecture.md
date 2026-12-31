@@ -67,3 +67,7 @@ The virtual vblank counter and guest simulation frequency stay unchanged. A UIKi
 The shader cache, the pipeline key list and the game archives have independent lifetimes. Two workers can compile known pipeline keys after translation, using compatible temporary layouts until both finish. Foreground misses take priority over queued work and share a compilation already in flight. Failed prewarm jobs still fall back to normal creation. The joined save thread snapshots the internally synchronized driver cache. UIKit sends a pressure bit to the texture cache. Only idle, completed entries are eligible for pressure eviction. The reaper releases whole free blocks without moving live allocations.
 
 The native scene uses modification bits 49 and 50 only outside FSI for the pitch-1840 single-sample color path with coverage disabled. Bit 49 specializes RT0 and bit 50 identifies gamma. Early-Z variants with neutral texture slots allow contraction. The glyph path uses the recorded shader pair and vertex layout to refresh dynamic geometry and can repair a collapsed draw in private vertex constants.
+
+## Build 19 candidate
+
+The renderer selects shaders by a full microcode hash on every load. The two descriptor allocators advance through existing pools only for pool exhaustion or fragmentation. They destroy any fresh pool that fails its first allocation. Both stages reserve capacity before acquiring a cached set. Glyph textures bypass the material memo and revalidate their live image views on each draw.

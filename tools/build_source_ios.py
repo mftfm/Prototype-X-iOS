@@ -13,6 +13,7 @@ import subprocess
 import struct
 import sys
 import urllib.request
+import zipfile
 
 from build_ios import macho_sections, moltenvk, package, run, sha256
 from ci_codegen import PINNED_ZIP_SHA256, XEX_SHA256, safe_path
@@ -104,6 +105,32 @@ def inspect_native_app(app, expected, nm_output, load_commands):
             raise ValueError("Bundled resource manifest/config differs from the reviewed source")
     return {"arm64": True, "minimum_ios": "26.0", **platform, "translated_functions_verified": len(expected),
             "system_dynamic_dependencies": dependencies, "executable_sha256": sha256(app / "Prototype")}
+
+
+def verify_package(ipa, executable_sha256, latin, library):
+    """Check the final ZIP against the inspected binary and verified menu assets."""
+    root = "Payload/Prototype.app/"
+    expected = plistlib.loads((ROOT / "ios/source-port/Info.plist.in").read_bytes())
+    with zipfile.ZipFile(ipa) as archive:
+        if len(archive.namelist()) != len(set(archive.namelist())):
+            raise ValueError("Duplicate IPA entry")
+        info = plistlib.loads(archive.read(root + "Info.plist"))
+        for key in ("CFBundleVersion", "CFBundleShortVersionString"):
+            if info.get(key) != expected[key]:
+                raise ValueError("Packaged version differs from source for " + key)
+        with archive.open(root + "Prototype") as image:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: image.read(1024 * 1024), b""):
+                digest.update(chunk)
+            if digest.hexdigest() != executable_sha256:
+                raise ValueError("Packaged executable differs from inspected ARM64 image")
+        fonts = {}
+        for name, data in (("fonts_latin.gfx", latin), ("gfxfontlib.gfx", library)):
+            if archive.read(root + "dm/art/hud/" + name) != data:
+                raise ValueError("Packaged menu asset differs from verified source " + name)
+            fonts[name] = hashlib.sha256(data).hexdigest()
+    return {"build_number": info["CFBundleVersion"], "version": info["CFBundleShortVersionString"],
+            "menu_font_sha256": fonts}
 
 
 def compile_release(build_dir, logs, env):
@@ -229,6 +256,7 @@ def build(args):
     native = inspect_native_app(app, expected, nm, dependencies)
     ipa = output / "Prototype-native-development.ipa"
     package(app, ipa)
+    native.update(verify_package(ipa, native["executable_sha256"], latin, library))
     prepared = json.loads((stage / "source-port-report.json").read_text(encoding="utf8"))
     report = {"kind": "development-native-ipa", "signed": False,
               "contains_guest_executable": True, "contains_game_data": False,

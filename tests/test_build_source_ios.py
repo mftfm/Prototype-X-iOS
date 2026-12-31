@@ -74,6 +74,33 @@ class NativeSourceBuildTests(unittest.TestCase):
             (app / "dm" / path.name).write_bytes(path.read_bytes())
         return app
 
+    def test_packaged_artifact_matches_reviewed_inputs(self):
+        from build_source_ios import verify_package, package
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app = self.app(root)
+            ipa = root / "candidate.ipa"
+            template = plistlib.loads((ROOT / "ios/source-port/Info.plist.in").read_bytes())
+            info = app / "Info.plist"
+            info.write_bytes(plistlib.dumps(template))
+            hud = app / "dm/art/hud"
+            hud.mkdir(parents=True)
+            fonts = (b"latin", b"exports")
+            for name, data in zip(("fonts_latin.gfx", "gfxfontlib.gfx"), fonts):
+                (hud / name).write_bytes(data)
+            digest = hashlib.sha256((app / "Prototype").read_bytes()).hexdigest()
+            package(app, ipa)
+            result = verify_package(ipa, digest, *fonts)
+            self.assertEqual(result["build_number"], template["CFBundleVersion"])
+            for wrong in (("stale", *fonts), (digest, b"bad", fonts[1]), (digest, fonts[0], b"bad")):
+                with self.assertRaises(ValueError):
+                    verify_package(ipa, *wrong)
+            template["CFBundleVersion"] = "0"
+            info.write_bytes(plistlib.dumps(template))
+            package(app, ipa)
+            with self.assertRaisesRegex(ValueError, "version"):
+                verify_package(ipa, digest, *fonts)
+
     def test_english_build_rejects_bundled_translation(self):
         with tempfile.TemporaryDirectory() as directory:
             app = self.app(Path(directory))

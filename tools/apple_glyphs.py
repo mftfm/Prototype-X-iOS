@@ -207,8 +207,11 @@ def renderer(text):
     auto& previous = slot_views[0][uint32_t(xenos::FetchOpDimension::k2D)];
     previous.frame = UINT64_MAX;
   }""")
-    text = once(text, "  if (!tb_hit && binding_revalidate &&",
-                "  if (!glyph_mask && !tb_hit && binding_revalidate &&")
+    # Revalidate the live image even on a descriptor hit. Refresh compares
+    # both the view and its unique id before retaining the old descriptor.
+    anchor = "      (reuse == BindingReuse::AnswersEpoch || reuse == BindingReuse::Expired) &&"
+    text = once(text, anchor, """      (reuse == BindingReuse::AnswersEpoch || reuse == BindingReuse::Expired ||
+       (glyph_mask && reuse == BindingReuse::Hit)) &&""")
     # Both signed and unsigned descriptors are declared by the translator.
     # This shader only samples the unsigned view for a zero sign byte.
     for indent in (34, 37):
@@ -226,10 +229,32 @@ def textures(text):
     text = once(text, anchor, anchor[:-3] + ", bool glyph_mask) {")
     # A CPU-generated atlas may occupy a page previously used for a resolve.
     # Never let the resolve memo or an in-progress scene stream supply its view.
-    anchor = "uint64_t(dimension) | (uint64_t(is_signed) << 2));"
-    text = once(text, anchor, anchor[:-2] + " | (uint64_t(glyph_mask) << 3));")
-    text = once(text, "  if (memo.view && (memo.frame == im.frame || memo.valid_until >= im.frame)) {",
-                "  if (!glyph_mask && memo.view && (memo.frame == im.frame || memo.valid_until >= im.frame)) {")
+    anchor = "  if (im.memo.size() > 16384) {"
+    text = once(text, anchor, """  // Glyphs have a separate layout key and are checked on each draw.
+  // Keep them out of the material memo, including null answers.
+  if (glyph_mask) {
+    im.last_valid_until = im.frame;
+    ++stats_.uncached;
+    const auto glyph_view = GetViewUncached(fetch, dimension, false, upload, null_view, true);
+    if (glyph_view == null_view && im.glyph_missing < 4) {
+      ++im.glyph_missing;
+      REXLOG_WARN("[apple-glyph] missing atlas view");
+    }
+    im.out_texture = im.last_texture;
+    im.out_valid_until = im.frame;
+    return glyph_view;
+  }
+""" + anchor)
+    anchor = """      im.textures.erase(existing);
+      im.memo.clear();
+      ++im.answers_epoch;
+      ++stats_.memo_full_clears;"""
+    text = once(text, anchor, """      im.textures.erase(existing);
+      if (!glyph_mask) {
+        im.memo.clear();
+        ++im.answers_epoch;
+        ++stats_.memo_full_clears;
+      }""")
     text = once(text, "  if (checked.frame == im.frame) {",
                 "  if (!glyph_mask && checked.frame == im.frame) {")
     anchor = "  if (base_page && fetch_info && fetch_info->block_width == 1"
@@ -271,8 +296,4 @@ def textures(text):
     anchor = "  uint64_t atlas_uploads = 0, abandoned_streams = 0;"
     text = once(text, anchor, anchor + "\n  unsigned glyph_reports = 0, glyph_missing = 0;")
     anchor = "  VkImageView result_view = GetViewUncached(fetch, dimension, is_signed, upload, null_view);"
-    return once(text, anchor, anchor[:-2] + ", glyph_mask);" + """
-  if (glyph_mask && result_view == null_view && im.glyph_missing < 4) {
-    ++im.glyph_missing;
-    REXLOG_WARN("[apple-glyph] missing atlas view");
-  }""")
+    return once(text, anchor, anchor[:-2] + ", false);")

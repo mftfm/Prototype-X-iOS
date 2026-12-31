@@ -1,5 +1,5 @@
 {
-  "candidate": "Prototype X 1.2.0 build 18 source",
+  "candidate": "Prototype X 1.2.0 build 19",
   "acceptance": "Readable menus, map and HUD, normal video colors and smoother repeated gameplay without crashes on both graphics paths",
   "critical": true,
   "author": "Codex",
@@ -21,13 +21,13 @@
       "command": ".tools/deps-ci/Scripts/python.exe -m unittest discover -s tests -v",
       "exit": 0,
       "result": "pass",
-      "evidence": "173 passed, nine skipped. Staged 157 units. See verification.md for coverage and platform limitations."
+      "evidence": "175 passed, nine skipped. Staged 157 units. The previous IPA validated against build 18 and failed with build 19 metadata as expected."
     },
     {
       "name": "review",
       "reviewer": "independent_reviewer",
       "result": "pass",
-      "evidence": "Independent source review covered warmup and shader arithmetic and found delayed pressure trimming. Added an earlier trim. Menu output still requires GPU validation."
+      "evidence": "Independent review identified prefix collisions and a fresh pool leak. Added failure-path regression tests, fixed both allocators and rechecked staging."
     },
     {
       "name": "device",
